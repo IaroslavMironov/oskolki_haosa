@@ -195,7 +195,7 @@ window.CODEX = {
   ],
 
   songs: [
-    { title: "Хмельная тень", preview: "media/previews/hmelnaya-ten.mp3", links: { vk: "", yandex: "" },
+    { title: "Хмельная тень", preview: "media/previews/hmelnaya-ten-pripev.mp3", links: { vk: "", yandex: "" },
       img: "ayla3.jpg", characters: ["Айла"], locations: ["Дороги и таверны"],
       text: "Айла на ночной охоте: пьяная походка, верная рука и кинжал у твоего пульса. Хмельной ассасин, королева полночных дорог.",
       lyrics: `Корсет на честном слове, в пальцах — хладная сталь
@@ -234,7 +234,7 @@ window.CODEX = {
 Хмельной ассасин, королева полночных дорог
 Твой пульс под кинжалом — мой лучший рок` },
 
-    { title: "Рыжий мех", preview: "media/previews/ryzhiy-meh.mp3", links: { vk: "", yandex: "" },
+    { title: "Рыжий мех", preview: "media/previews/ryzhiy-meh-pripev.mp3", links: { vk: "", yandex: "" },
       img: "ilvy.jpg", characters: ["Ильви"], locations: ["Лес у замка"],
       text: "Лесоруб встречает в чаще красавицу с хвостом. Наутро от него остаются пустая фляга и корни, испившие все соки. Песня про Ильви и природу хульдры.",
       lyrics: `Лесоруб топор схватил
@@ -277,7 +277,7 @@ window.CODEX = {
 Крикни громко, не молчи, я сожгу тебя в ночи!
 В корни медленно сойди... нет дороги впереди` },
 
-    { title: "Сладкая дрянь", preview: "media/previews/sladkaya-dryan.mp3", links: { vk: "", yandex: "" },
+    { title: "Сладкая дрянь", preview: "media/previews/sladkaya-dryan-pripev.mp3", links: { vk: "", yandex: "" },
       img: "sladkaya-cover.jpg", characters: ["Мири", "Айла", "Ильви", "Вулкан"], locations: ["Дороги и таверны"],
       clip: "media/sladkaya-dryan-teaser.mp4", clipPoster: "media/sladkaya-dryan-poster.jpg",
       text: "Таверна, стража и выбитый леденец. Мири — неоновый блик и смерть в розовых сапогах.",
@@ -317,7 +317,7 @@ window.CODEX = {
 Золото в глазах, карамель на губах
 Я — твоя смерть в розовых сапогах!` },
 
-    { title: "Багровая бойня", preview: "media/previews/bagrovaya-boynya.mp3", links: { vk: "", yandex: "" },
+    { title: "Багровая бойня", preview: "media/previews/bagrovaya-boynya-pripev.mp3", links: { vk: "", yandex: "" },
       img: "battle.jpg", characters: ["Визиус", "Элронд"], locations: ["Замок Элронда"],
       text: "Баллада о королевстве ярких красок, о пире и о брате, что вонзил клинок. Пусть барды поют — пусть услышит вся Земля.",
       lyrics: `Королевство ярких красок, край тепла и доброты
@@ -348,7 +348,7 @@ window.CODEX = {
 
 Она помнит кто уничтожил ее мир` },
 
-    { title: "Куклы в огне", preview: "media/previews/kukly-v-ogne.mp3", links: { vk: "", yandex: "" },
+    { title: "Куклы в огне", preview: "media/previews/kukly-v-ogne-pripev.mp3", links: { vk: "", yandex: "" },
       img: "miri.jpg", characters: ["Мири"], locations: ["Замок Элронда"],
       text: "Мири вспоминает детство в замке — пудру, золотые оковы и плюшевого рыцаря — и обещает спалить всё заново.",
       lyrics: `Полная луна разлилась в моё окно
@@ -379,7 +379,7 @@ window.CODEX = {
 
 Ой всё сгорело? Всё нахуй дотла` },
 
-    { title: "Трон ещё ждёт", preview: "media/previews/tron-eshche-zhdet.mp3", links: { vk: "", yandex: "" },
+    { title: "Трон ещё ждёт", preview: "media/previews/tron-eshche-zhdet-pripev.mp3", links: { vk: "", yandex: "" },
       img: "vulkan.jpg", characters: ["Вулкан", "Айла", "Мири"],
       text: "Голос Вулкана: руны под кожей, молот над землёй и клятва, что ведёт дев домой — туда, где трон ещё ждёт.",
       lyrics: `Я слышу рокот забытых побед
@@ -410,7 +410,7 @@ window.CODEX = {
 Гром металла сурово ведет нас вперед
 Туда где наш род... трон еще ждет` },
 
-    { title: "След в след", preview: "media/previews/sled-v-sled.mp3", links: { vk: "", yandex: "" },
+    { title: "След в след", preview: "media/previews/sled-v-sled-pripev.mp3", links: { vk: "", yandex: "" },
       img: "karga.jpg", characters: ["Карга"], locations: ["Лес у замка"],
       text: "Страшная сказка: юный рыцарь в сияющих латах уводит девицу в тёмный лес, а под латами — коренья и кость.",
       lyrics: `Расцветал июнь, пахло медом и росой
@@ -462,7 +462,7 @@ window.CODEX = {
 Блестит серебро, зазывает уют
 Но птицы на ветках здесь не поют` },
 
-    { title: "Корона горит", preview: "media/previews/korona-gorit.mp3", links: { vk: "", yandex: "" },
+    { title: "Корона горит", preview: "media/previews/korona-gorit-pripev.mp3", links: { vk: "", yandex: "" },
       img: "cover.jpg", characters: ["Айла", "Мири", "Визиус", "Вулкан"],
       text: "Письмо-угроза Визиусу. Сёстры объявляют дяде: они живы — и они идут.",
       lyrics: `Ты сидишь на престоле в чужой крови
