@@ -588,6 +588,7 @@ html.fine .gal button:hover { border-color: var(--neon); transform: translateY(-
 
 .lightbox { position: fixed; inset: 0; z-index: 600; display: grid; place-items: center; background: rgba(0,0,0,.95); animation: fadeIn .4s; }
 .lightbox img { max-width: 94vw; max-height: 84svh; object-fit: contain; animation: zoomIn .6s var(--ease-out); box-shadow: 0 0 80px rgba(255,45,149,.2); }
+.lightbox img.wait { visibility: hidden; }
 .lb-close { position: absolute; top: 14px; right: 14px; width: 46px; height: 46px; font-size: 20px; color: var(--bone); opacity: .8; }
 .lb-arrow { position: absolute; top: 50%; translate: 0 -50%; display: none; width: 54px; height: 54px; border: 1px solid rgba(236,227,214,.25); border-radius: 50%; background: rgba(0,0,0,.45); color: var(--bone); font-size: 20px; transition: all .3s; }
 .lightbox.many .lb-arrow { display: block; }

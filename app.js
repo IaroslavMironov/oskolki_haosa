@@ -1043,7 +1043,12 @@ function openFull(src, list = [src]) {
 }
 function showFull() {
   const src = lb.list[lb.i], a = ART.get(src), song = a && find('songs', a.song), img = $('img', lb.el);
-  img.src = best(src, 4000); img.alt = a?.cap || '';
+  // пока новая грузится, прошлая не мелькает: картинка скрыта до загрузки
+  const url = best(src, 4000);
+  img.onload = img.onerror = () => img.classList.remove('wait');
+  if (img.getAttribute('src') !== url) { img.classList.add('wait'); img.src = url; }
+  if (img.complete) img.classList.remove('wait');
+  img.alt = a?.cap || '';
   $('#lb-cap').innerHTML = (a ? `<span>${esc(a.cap)}</span>` : '') + (song ? `<button class="chip" ${openAttr(song)}>♪ ${esc(song.title)}</button>` : '')
     + (lb.list.length > 1 ? `<span class="lb-n">${lb.i + 1} / ${lb.list.length}</span>` : '');
   if (lb.list.length > 1) for (const d of [1, -1]) new Image().src = best(lb.list[(lb.i + d + lb.list.length) % lb.list.length], 4000); // соседние — заранее

@@ -48,12 +48,12 @@ test('сайт: печать → герои, песни → карта Воро�
   await page.click('#ocards .ocard');
   await page.waitForFunction(() => document.querySelector('#oracle-reading')?.textContent.trim().length > 10, { timeout: 5000 });
 
-  // галерея: фильтр по герою → его кадры → просмотр листается и ведёт к песне
+  // галерея: фильтр по героине → её кадры → просмотр листается и ведёт к песне
   await page.$eval('#gallery', (el) => el.scrollIntoView());
   const total = await page.$$eval('#art-grid .art', (x) => x.length);
-  await page.$$eval('#gal-filters button', (b) => b.find((x) => x.dataset.g === 'Вулкан').click());
+  await page.$$eval('#gal-filters button', (b) => b.find((x) => x.dataset.g === 'Мири').click());
   const shown = await page.$$eval('#art-grid .art', (x) => x.filter((e) => e.offsetParent).map((e) => e.dataset.tags));
-  assert.ok(shown.length >= 3 && shown.length < total && shown.every((t) => t.split('|').includes('Вулкан')), 'фильтр «Вулкан» — только его кадры');
+  assert.ok(shown.length >= 3 && shown.length < total && shown.every((t) => t.split('|').includes('Мири')), 'фильтр «Мири» — только её кадры');
   await page.$eval('#art-grid .art:not([hidden])', (b) => b.click());
   await page.waitForSelector('#lightbox:not([hidden])');
   assert.equal(await page.$eval('.lb-n', (e) => e.textContent), `1 / ${shown.length}`, 'листаем кадры героя');
@@ -62,6 +62,15 @@ test('сайт: печать → герои, песни → карта Воро�
   assert.ok(await page.$('#lb-cap .chip[data-open^="songs|"]'), 'кадр ведёт к песне');
   await page.keyboard.press('Escape');
   assert.ok(await page.$eval('#lightbox', (e) => e.hidden), 'просмотр закрылся');
+  // открыли другой (ещё не загруженный) кадр — прошлый не мелькает: пока новый грузится, картинки не видно
+  const flash = await page.evaluate(() => {
+    [...document.querySelectorAll('#art-grid .art')].filter((e) => e.offsetParent)[3].click();
+    const img = document.querySelector('#lightbox img');
+    return !img.complete && getComputedStyle(img).visibility !== 'hidden';
+  });
+  assert.equal(flash, false, 'при открытии не видно прошлой картинки');
+  await page.waitForFunction(() => { const i = document.querySelector('#lightbox img'); return i.complete && getComputedStyle(i).visibility === 'visible'; }, { timeout: 5000 });
+  await page.keyboard.press('Escape');
 
   const hrefs = await page.$$eval('#finale-links a', (a) => a.map((x) => x.href));
   assert.ok(hrefs.some((h) => /vk\.(com|ru)/.test(h)), 'есть ссылка на VK');
