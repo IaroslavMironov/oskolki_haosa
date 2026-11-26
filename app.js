@@ -404,7 +404,7 @@ const Theme = (() => {
     const a = get(song);
     hookAudio(a, tap); // тема тоже двигает эквалайзер и искры
     cur = a; curCard = card;
-    try { a.currentTime = 1.1; } catch {} // пропускаем вшитое в отрывок затухание
+    try { a.currentTime = 0; } catch {} // отрывок начинается прямо с припева — с начала
     a.volume = 0;
     mark(card, a.readyState >= 3 ? '♪ ' + song.title : '♪ загрузка…');
     a.play().then(() => {
