@@ -64,6 +64,7 @@
     <a href="#chronicle">Хроника</a>
     <a href="#events">События</a>
     <a href="#map">Карта</a>
+    <a href="#gallery">Галерея</a>
     <a href="#oracle">Гадание</a>
     <a href="#songs">Песни</a>
   </div>
@@ -163,13 +164,25 @@
     </div>
   </section>
 
+  <!-- ═══ Галерея ═══ -->
+  <section class="sec" id="gallery">
+    <header class="sec-head" data-reveal>
+      <span class="sec-num">V</span>
+      <p class="kicker">Галерея</p>
+      <h2 class="sec-title">Кадры <em>истории</em></h2>
+    </header>
+    <div class="filters gal-filters" id="gal-filters" data-reveal></div>
+    <div class="art-grid short" id="art-grid"></div>
+    <button class="btn ghost art-more" id="art-more"></button>
+  </section>
+
   <!-- ═══ Гадание ═══ -->
   <section class="sec oracle-sec" id="oracle">
     <div class="oracle">
       <div class="oracle-portrait" data-reveal></div>
       <div class="oracle-side">
         <header data-reveal>
-          <span class="sec-num">V</span>
+          <span class="sec-num">VI</span>
           <p class="kicker">Ворожея</p>
           <h2 class="sec-title">Вытяни <em>карту</em></h2>
           <p class="lead">Айла приходила к ней узнать исход битвы. Но карты Ворожеи пока запечатаны — её песня ещё не спета.</p>
@@ -186,7 +199,7 @@
   <!-- ═══ Песни ═══ -->
   <section class="sec" id="songs">
     <header class="sec-head" data-reveal>
-      <span class="sec-num">VI</span>
+      <span class="sec-num">VII</span>
       <p class="kicker">Трек-лист</p>
       <h2 class="sec-title">Песни, что <em>помнят</em></h2>
       <div class="scene-actions" id="songs-links"></div>
@@ -217,7 +230,13 @@
   <div class="entry-body" id="entry-body"></div>
 </div>
 
-<div class="lightbox" id="lightbox" hidden><img alt=""></div>
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Просмотр картинки" hidden>
+  <img alt="">
+  <button class="lb-close" aria-label="Закрыть">✕</button>
+  <button class="lb-arrow prev" data-step="-1" aria-label="Предыдущая картинка">←</button>
+  <button class="lb-arrow next" data-step="1" aria-label="Следующая картинка">→</button>
+  <p class="lb-cap" id="lb-cap"></p>
+</div>
 
 <div class="now" id="now" aria-live="polite">
   <span class="now-disc"></span>

@@ -35,6 +35,7 @@ for (const t in TYPES) D[t] = D[t].filter(i => {
   const s = relState(i.release); i.isNew = s.fresh;
   return s.out;
 });
+D.art = (D.art || []).filter(a => !a.release || relState(a.release).out);
 if (D.propheciesRelease && !relState(D.propheciesRelease).out) D.prophecies = []; // гадание запечатано до выхода песни
 
 /* ── связи: прямые + обратные ── */
@@ -66,7 +67,8 @@ const SIZES = {
   full: '100vw',
   entry: '(max-width: 900px) 100vw, 50vw',
   panel: '(max-width: 900px) 100vw, 320px',
-  thumb: '120px'
+  thumb: '120px',
+  art: '(max-width: 900px) 33vw, 220px'
 };
 const imgTag = (src, alt = '', sizes = SIZES.full, cls = '', eager = false) =>
   `<img class="${cls}" src="${esc(best(src, 960))}" ${OPT[src] ? `srcset="${srcset(src)}" sizes="${sizes}"` : ''} alt="${esc(alt)}" decoding="async" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'}>`;
@@ -550,6 +552,24 @@ function initEvents() {
     tickTorch.st = st;
   }
 }
+/* ═══════════ Галерея: фильтр по героям и местам, сначала 12 кадров ═══════════ */
+function initGallery() {
+  const grid = $('#art-grid'), more = $('#art-more');
+  const tags = [...D.characters, ...D.locations].map(x => x.title).filter(t => D.art.some(a => a.tags.includes(t)));
+  $('#gal-filters').innerHTML = ['', ...tags].map(t => `<button data-g="${esc(t)}" aria-pressed="${!t}"${t ? '' : ' class="active"'}>${esc(t || 'Все')}</button>`).join('');
+  grid.innerHTML = D.art.map(a => `<button class="art" data-full="${esc(a.img)}" data-tags="${esc(a.tags.join('|'))}" aria-label="${esc(a.cap)} — открыть">${imgTag(a.img, a.cap, SIZES.art)}<span>${esc(a.cap)}</span></button>`).join('');
+  more.textContent = `Все кадры · ${D.art.length}`;
+  more.hidden = D.art.length <= 12;
+  more.addEventListener('click', () => { grid.classList.remove('short'); more.hidden = true; measure(); });
+  $('#gal-filters').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('#gal-filters button').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-pressed', x === b); });
+    if (b.dataset.g) { grid.classList.remove('short'); more.hidden = true; } // выбран герой или место — все его кадры сразу
+    $$('.art', grid).forEach(el => { el.hidden = !!b.dataset.g && !el.dataset.tags.split('|').includes(b.dataset.g); });
+    measure();
+  });
+}
+
 function tickTorch(t) {
   const st = tickTorch.st;
   if (!st?.on) return;
@@ -929,7 +949,8 @@ function crackSvg() {
 }
 function renderEntry(item) {
   const t = item.type, rel = links.get(item) || {};
-  const gallery = [...new Set([item.img, ...(item.gallery || [])].filter(Boolean))];
+  // кадры записи — из общей галереи (D.art): по тегу, а у песни — ещё и всё, что ведёт к ней
+  const gallery = [...new Set([item.img, ...D.art.filter(a => a.tags.includes(item.title) || (t === 'songs' && a.song === item.title)).map(a => a.img)].filter(Boolean))];
   let i = 0; const n = () => `style="--i:${i++}"`;
   const kicker = [ONE[t], FACTION[item.faction], item.role, item.year].filter(Boolean).map(esc).join(' · ');
   const listen = linkBtns(item.links) || (t === 'songs' ? linkBtns(D.links, undefined, ['yandex', 'vk']) : ''); // нет ссылки на трек — ведём на артиста
@@ -948,7 +969,7 @@ function renderEntry(item) {
         <div class="rel" ${n()}><h4>${TYPES[rt]}</h4><div class="chips">${[...rel[rt]].map(title => {
           const x = find(rt, title); return x ? `<button class="chip ${CHIP[rt]}" ${openAttr(x)}>${rt === 'songs' ? '♪ ' : ''}${esc(title)}</button>` : '';
         }).join('')}</div></div>`).join('')}
-      ${gallery.length > 1 ? `<div class="gal" ${n()}>${gallery.map(src => `<button data-full="${esc(src)}" aria-label="Открыть изображение">${imgTag(src, '', SIZES.thumb)}</button>`).join('')}</div>` : ''}
+      ${gallery.length > 1 ? `<div class="gal" ${n()}>${gallery.map(src => `<button data-full="${esc(src)}" aria-label="${esc(ART.get(src)?.cap || 'Открыть изображение')}">${imgTag(src, '', SIZES.thumb)}</button>`).join('')}</div>` : ''}
     </div>`;
   entry.el.setAttribute('aria-labelledby', 'entry-title');
   entry.el.scrollTop = 0;
@@ -1009,13 +1030,38 @@ function initEntry() {
   $('#entry-next').addEventListener('click', () => stepEntry(1));
 }
 
-/* ── лайтбокс ── */
-function openFull(src) {
-  const lb = $('#lightbox');
-  $('img', lb).src = best(src, 4000);
-  lb.hidden = false;
+/* ── лайтбокс: листает картинки того блока, откуда открыт (галерея, кадры записи); подпись ведёт к песне ── */
+const ART = new Map(D.art.map(a => [a.img, a]));
+const lb = { el: $('#lightbox'), list: [], i: 0, back: null };
+function openFull(src, list = [src]) {
+  lb.list = list; lb.i = Math.max(0, list.indexOf(src)); lb.back = document.activeElement;
+  lb.el.classList.toggle('many', list.length > 1);
+  lb.el.hidden = false;
+  if (entry.el.hidden) setBehind(true); // Tab не уходит под просмотр (из окна кодекса страница уже закрыта)
+  showFull();
+  $('.lb-close', lb.el).focus({ preventScroll: true });
 }
-$('#lightbox').addEventListener('click', e => e.currentTarget.hidden = true);
+function showFull() {
+  const src = lb.list[lb.i], a = ART.get(src), song = a && find('songs', a.song), img = $('img', lb.el);
+  img.src = best(src, 4000); img.alt = a?.cap || '';
+  $('#lb-cap').innerHTML = (a ? `<span>${esc(a.cap)}</span>` : '') + (song ? `<button class="chip" ${openAttr(song)}>♪ ${esc(song.title)}</button>` : '')
+    + (lb.list.length > 1 ? `<span class="lb-n">${lb.i + 1} / ${lb.list.length}</span>` : '');
+  if (lb.list.length > 1) for (const d of [1, -1]) new Image().src = best(lb.list[(lb.i + d + lb.list.length) % lb.list.length], 4000); // соседние — заранее
+}
+const stepFull = d => { lb.i = (lb.i + d + lb.list.length) % lb.list.length; showFull(); };
+const closeFull = () => { lb.el.hidden = true; if (entry.el.hidden) setBehind(false); lb.back?.focus?.({ preventScroll: true }); };
+// стрелки листают; клик по картинке, фону, ✕ или песне — закрывает (песня затем откроется в кодексе)
+lb.el.addEventListener('click', e => {
+  const s = e.target.closest('[data-step]');
+  if (s) { e.stopPropagation(); return stepFull(+s.dataset.step); }
+  closeFull();
+});
+let tx = null; // свайп на телефоне
+lb.el.addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, { passive: true });
+lb.el.addEventListener('touchend', e => {
+  const dx = tx === null ? 0 : e.changedTouches[0].clientX - tx; tx = null;
+  if (Math.abs(dx) > 50 && lb.list.length > 1) { e.preventDefault(); stepFull(dx < 0 ? 1 : -1); } // preventDefault — без клика-закрытия после свайпа
+});
 
 /* ── общие клики/клавиши ── */
 // каждое касание: разблокируем звук; если телефон усыпил аудиоконтекст (свернули браузер) — будим
@@ -1024,7 +1070,11 @@ document.addEventListener('click', e => {
   const th = e.target.closest('[data-theme]');
   if (th) { e.stopPropagation(); return Theme.toggle(find('songs', th.dataset.theme), th.closest('.card') || th); }
   const full = e.target.closest('[data-full]');
-  if (full) { e.stopPropagation(); return openFull(full.dataset.full); }
+  if (full) { // листаем видимые картинки того же блока
+    e.stopPropagation();
+    const box = full.closest('.gal, .art-grid');
+    return openFull(full.dataset.full, box ? $$('[data-full]', box).filter(b => b.offsetParent).map(b => b.dataset.full) : undefined);
+  }
   const play = e.target.closest('[data-play]');
   if (play) return togglePlay(find('songs', play.dataset.play));
   const o = e.target.closest('[data-open]');
@@ -1036,7 +1086,11 @@ document.addEventListener('click', e => {
 });
 let typed = '';
 document.addEventListener('keydown', e => {
-  if (!$('#lightbox').hidden && e.key === 'Escape') return ($('#lightbox').hidden = true);
+  if (!lb.el.hidden) {
+    if (e.key === 'Escape') closeFull();
+    if (lb.list.length > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) stepFull(e.key === 'ArrowRight' ? 1 : -1);
+    return;
+  }
   if (!entry.el.hidden) {
     if (e.key === 'Escape') closeEntry();
     if (e.key === 'ArrowRight') stepEntry(1);
@@ -1189,7 +1243,7 @@ function initObservers() {
 
 /* ═══════════ Старт ═══════════ */
 els.nav = $('#nav'); els.fuse = $('.fuse'); els.track = $('#chron-track');
-initSplash(); initHero(); initPrologue(); initCharacters(); initChronicle(); initEvents(); initMap(); initOracle(); initSongs(); initVolume(); initEntry(); initObservers();
+initSplash(); initHero(); initPrologue(); initCharacters(); initChronicle(); initEvents(); initMap(); initGallery(); initOracle(); initSongs(); initVolume(); initEntry(); initObservers();
 watchVideos();
 $('#year').textContent = new Date().getFullYear();
 // новая песня: точка у «Песни» в меню и плашка на первом экране (newDays дней после выхода)

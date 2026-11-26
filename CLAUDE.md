@@ -57,7 +57,7 @@ DEPLOY_HOST=<хост> sh tools/deploy-site.sh             # выкладка с
 | Проверки | ESLint, `node:test`, puppeteer-core + Chrome (`tests/site.test.js`), GitHub Actions на каждый push |
 
 ## Карта кода
-- Сайт: `data.js` — герои, песни, пророчества, ссылки «слушать»; `app.js` — экраны и гадание; `map.js`, `embers.js`;
+- Сайт: `data.js` — герои, песни, пророчества, ссылки «слушать», галерея (`art`); `app.js` — экраны и гадание; `map.js`, `embers.js`;
   `opt/` — сжатые картинки (`tools/optimize.py`).
 - Глашатай: `publish.js` — очередь и правила публикации; `platforms/` — по файлу на площадку; `notify.js` — бот Telegram;
   `analytics.js` — цифры и Метрика; `oracle.js` — Ворожея в комментариях; `plans/` — контент-планы; `web/` — кабинет.
