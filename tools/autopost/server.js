@@ -14,9 +14,9 @@ import { promisify } from 'node:util';
 import { notify, linkStart, unlink, linkState, pollUpdates, botUsername, onMarkButton, packageDone } from './notify.js';
 import { PLATFORMS } from './platforms/index.js';
 import { oauth as vkidOauth } from './platforms/vkid.js';
-import { snapshotFollowers, analyticsState, siteState, vkCommunity, saveMusic } from './analytics.js';
+import { snapshotFollowers, analyticsState, siteState, vkCommunity, saveMusic, period } from './analytics.js';
 import { oracleRound } from './oracle.js';
-import { publishDue, recoverInterrupted, collectStats, maintainAccounts, problems, DRY, fmt, tasksFor } from './publish.js';
+import { publishDue, recoverInterrupted, collectStats, maintainAccounts, problems, DRY, fmt, tasksFor, commentAfter } from './publish.js';
 
 /*
  * «Глашатай» — кабинет автопостинга: очередь, редактор публикаций, площадки, журнал.
@@ -178,9 +178,12 @@ const ACTIONS = {
     const post = parsePost(get('select * from posts where id=?', t.post_id));
     // отметил «вышло» — значит выложил всё из пакета, вместе с комментарием
     const tasks = t.tasks ? JSON.parse(t.tasks) : tasksFor(t, post);
-    for (const x of tasks) x.done = true;
-    if (!move(t.id, ['due', 'unknown', 'scheduled', 'draft', 'failed'], 'published', { url: b.url || null, published_at: now(), error: null, tasks: JSON.stringify(tasks) })) return { error: 'нельзя' };
+    // скрытый ролик YouTube человек открыл сам — комментарий Глашатай оставит сам, как обычно
+    const autoCmt = t.status === 'due' && t.remote_id && fmt(t)?.comment === 'auto' && PLATFORMS[t.platform].comment;
+    for (const x of tasks) if (!(autoCmt && x.key === 'comment')) x.done = true;
+    if (!move(t.id, ['due', 'unknown', 'scheduled', 'draft', 'failed'], 'published', { url: b.url || t.url || null, published_at: now(), error: null, tasks: JSON.stringify(tasks) })) return { error: 'нельзя' };
     log(`${PLATFORMS[t.platform].title}: отмечено как опубликованное ${b.url || ''}`, { postId: t.post_id, targetId: t.id, by });
+    if (autoCmt) commentAfter(t.id).catch(() => {});
     packageDone(t.id).catch(() => {}); // кнопка в боте → «✓ Выложено», где бы ни отметили
     return { ok: true };
   },
@@ -245,7 +248,7 @@ async function testPlatform(k, me) {
 
 const ROUTES = [
   ['GET', /^\/api\/state$/, (b, m, me) => state(me)],
-  ['GET', /^\/api\/analytics$/, async () => ({ ...analyticsState(), site: await siteState(), vk: await vkCommunity() })],
+  ['GET', /^\/api\/analytics$/, async (q) => { const P = period(q); return { ...analyticsState(P), site: await siteState(false, P), vk: await vkCommunity(false, P) }; }],
   ['POST', /^\/api\/music$/, (b, m, me) => saveMusic(b, me.name)],
   ['POST', /^\/api\/analytics\/refresh$/, async (b, m, me) => { await snapshotFollowers(); await collectStats({ force: true }); await siteState(true); await vkCommunity(true); log('цифры обновлены вручную', { by: me.name }); return { ok: true }; }],
   ['POST', /^\/api\/logout$/, () => ({ ok: true, logout: true })],
@@ -419,7 +422,7 @@ async function handle(req, res) {
     const route = ROUTES.find(([m, re]) => m === req.method && re.test(url.pathname));
     if (!route) return json(res, 404, { error: 'not_found' });
     try {
-      const r = await route[2](req.method === 'GET' ? {} : await readBody(req), route[1].exec(url.pathname), me);
+      const r = await route[2](req.method === 'GET' ? Object.fromEntries(url.searchParams) : await readBody(req), route[1].exec(url.pathname), me);
       if (r?.logout) { logout(req); return json(res, 200, { ok: true }, { 'set-cookie': cookie('', 0) }); }
       if (r === null) return json(res, 404, { error: 'not_found' });
       if (req.method === 'GET' && !r.error) {

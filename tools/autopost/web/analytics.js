@@ -12,6 +12,49 @@ const FORMAT = { short: 'Shorts', reels: 'Reels', post: 'Пост', image: 'Фо
 let sort = { key: 'published_at', dir: -1 };
 let A = null;
 
+/* Период — над всеми блоками, им пересчитывается всё ниже. Выбор помним в этом браузере (если хранилище доступно). */
+const PRESETS = [['7', '7 дней'], ['30', '30 дней'], ['90', '90 дней'], ['custom', 'Свой период']];
+const mskDay = (ms = Date.now()) => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10);
+let R = { preset: '30', from: '', to: '', group: 'day' };
+try {
+  const v = JSON.parse(localStorage.getItem('an-range') || '{}');
+  if (PRESETS.some(([k]) => k === v.preset)) R.preset = v.preset;
+  if (['day', 'week'].includes(v.group)) R.group = v.group;
+  if (/^\d{4}-\d\d-\d\d$/.test(v.from) && /^\d{4}-\d\d-\d\d$/.test(v.to)) Object.assign(R, { from: v.from, to: v.to });
+} catch { /* хранилище недоступно — по умолчанию */ }
+function query() {
+  const to = R.preset === 'custom' && R.to ? R.to : mskDay();
+  const from = R.preset === 'custom' && R.from ? R.from : mskDay(Date.parse(`${to}T12:00:00Z`) - (Number(R.preset) - 1) * 864e5);
+  return new URLSearchParams({ from, to, group: R.group }).toString();
+}
+const span = (P) => `${dayRu(P.from)} — ${dayRu(P.to)}`;
+function controls() {
+  return `<div class="an-range" role="toolbar" aria-label="Период аналитики">
+    ${PRESETS.map(([k, t]) => `<button class="seg${R.preset === k ? ' on' : ''}" data-preset="${k}" aria-pressed="${R.preset === k}">${t}</button>`).join('')}
+    <span class="an-custom"${R.preset === 'custom' ? '' : ' hidden'}><input type="date" data-d="from" value="${esc(R.from || A?.period.from || '')}" max="${mskDay()}"> — <input type="date" data-d="to" value="${esc(R.to || A?.period.to || '')}" max="${mskDay()}"></span>
+    <span class="an-sep"></span>
+    ${[['day', 'по дням'], ['week', 'по неделям']].map(([k, t]) => `<button class="seg${R.group === k ? ' on' : ''}" data-group="${k}" aria-pressed="${R.group === k}">${t}</button>`).join('')}
+  </div>`;
+}
+
+/* Посетители сайта по дням или неделям: столбцы одного цвета от нулевой линии, подсказка при наведении на всю колонку. */
+function columns(rows, group) {
+  const W = 760, H = 180, top = 14, bottom = 22, left = 4;
+  const max = Math.max(1, ...rows.map((r) => r.users)), n = rows.length, cw = (W - left) / n, bw = Math.max(1, cw - 2);
+  const y = (v) => H - bottom - (v / max) * (H - top - bottom);
+  const lab = (d) => (group === 'week' ? `нед. с ${dayRu(d)}` : dayRu(d));
+  const ticks = [...new Set([0, Math.floor((n - 1) / 2), n - 1])];
+  return `<div class="an-cols"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Посетители сайта ${group === 'week' ? 'по неделям' : 'по дням'}">
+    <line x1="0" x2="${W}" y1="${H - bottom}" y2="${H - bottom}" class="an-axis"/>
+    <text x="${W}" y="${top - 3}" text-anchor="end" class="an-tick">${fmt(max)}</text>
+    ${rows.map((r, i) => { const x = left + i * cw, h = Math.max(r.users ? 2 : 0, H - bottom - y(r.users)), rr = Math.min(4, bw / 2, h);
+      return `<g class="an-col" data-tip="${esc(lab(r.day))}: ${fmt(r.users)} посетителей · ${fmt(r.visits)} визитов">
+        <rect x="${x}" y="${top}" width="${cw}" height="${H - top - bottom}" fill="transparent"/>
+        ${r.users ? `<path d="M${x},${H - bottom}v${-(h - rr)}q0,${-rr} ${rr},${-rr}h${bw - 2 * rr}q${rr},0 ${rr},${rr}v${h - rr}z" fill="var(--gold)"/>` : ''}</g>`; }).join('')}
+    ${ticks.map((i) => `<text x="${left + i * cw + cw / 2}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}" class="an-tick">${esc(lab(rows[i].day))}</text>`).join('')}
+  </svg><div class="an-tip" hidden></div></div>`;
+}
+
 /* Линия подписчиков по дням: 2px, точки ≥8px целевой зоной, подсказка при наведении на точку. */
 function spark(points, label = 'Подписчики по дням') {
   if (points.length < 2) return '<p class="an-muted">линия появится со второго дня</p>';
@@ -25,7 +68,7 @@ function spark(points, label = 'Подписчики по дням') {
 }
 
 function tile(k, p, color) {
-  const f = p.followers, last = f.at(-1), weekAgo = f.find((x) => x.day >= new Date(Date.now() + 3 * 3600e3 - 7 * 864e5).toISOString().slice(0, 10)) || f[0];
+  const f = p.followers, last = f.at(-1), weekAgo = f[0]; // прирост — от первого снимка периода до последнего
   const delta = last && weekAgo && last !== weekAgo ? last.count - weekAgo.count : null;
   const extra = [last?.views != null ? `просмотров канала: ${fmt(last.views)}` : '', last?.posts != null ? `публикаций: ${fmt(last.posts)}` : ''].filter(Boolean).join(' · ');
   return `<section class="an-tile">
@@ -49,17 +92,16 @@ function bars(posts, platforms) {
     <span class="an-bar-val">${fmt(r.avg)} <small>· ${r.n} публ.</small></span></div>`).join('')}</div>`;
 }
 
-/* Сайт из Яндекс Метрики: посетители за 30 дней (линия по дням) и откуда пришли (полосы, один цвет). */
-function site(s) {
+/* Сайт из Яндекс Метрики за период: посетители столбцами по дням/неделям и откуда пришли (полосы, один цвет). */
+function site(s, group) {
   if (!s?.connected) return '<p class="an-muted">Подключите Яндекс Метрику в «Площадки → Сервис» — здесь появятся посетители сайта и откуда они пришли.</p>';
   if (s.error) return `<p class="an-muted">Метрика: ${esc(s.error)}</p>`;
   const listen = s.links.filter((l) => l.listen).reduce((a, l) => a + l.clicks, 0);
-  const bars = (list, unit) => { const max = Math.max(1, ...list.map((x) => x.n)); return `<div class="an-bars">${list.map((x) => `<div class="an-bar" title="${esc(x.name)}: ${fmt(x.n)} ${unit} за 30 дней"><span class="an-bar-name">${esc(x.name)}</span>
+  const bars = (list, unit) => { const max = Math.max(1, ...list.map((x) => x.n)); return `<div class="an-bars">${list.map((x) => `<div class="an-bar" title="${esc(x.name)}: ${fmt(x.n)} ${unit} за период"><span class="an-bar-name">${esc(x.name)}</span>
     <span class="an-bar-track"><i style="width:${Math.max(2, (x.n / max) * 100)}%"></i></span><span class="an-bar-val">${fmt(x.n)}</span></div>`).join('')}</div>`; };
-  return `<div class="an-site">
-    <section class="an-tile"><header><span class="chip" style="--c:var(--gold)">oskolkihaosa.ru</span><span class="an-muted">30 дней</span></header>
-      <div class="an-big">${fmt(s.users)}</div><div class="an-sub">посетителей · ${fmt(s.visits)} визитов · 🎧 <b>${fmt(listen)}</b> кликов «слушать»</div>
-      ${spark(s.days.map((d) => ({ day: d.day, count: d.visits })), 'Визиты по дням')}</section>
+  return `${columns(s.days, group)}<div class="an-site">
+    <section class="an-tile"><header><span class="chip" style="--c:var(--gold)">oskolkihaosa.ru</span><span class="an-muted">${span(A.period)}</span></header>
+      <div class="an-big">${fmt(s.users)}</div><div class="an-sub">посетителей · ${fmt(s.visits)} визитов · 🎧 <b>${fmt(listen)}</b> кликов «слушать»</div></section>
     <div><h4 class="an-h4">Откуда пришли <span class="an-muted">· визиты</span></h4>${s.sources.length ? bars(s.sources.map((x) => ({ name: x.name, n: x.visits })), 'визитов') : '<p class="an-muted">Визитов пока нет.</p>'}
       ${s.utm.length ? `<h4 class="an-h4">По меткам в ссылках профилей</h4>${bars(s.utm.map((x) => ({ name: x.name, n: x.visits })), 'визитов')}` : ''}
       <h4 class="an-h4">Куда кликают с сайта <span class="an-muted">· 🎧 — слушать</span></h4>${s.links.length ? bars(s.links.map((x) => ({ name: `${x.listen ? '🎧 ' : ''}${x.name}`, n: x.clicks })), 'кликов') : `<p class="an-muted">${esc(s.note || 'Кликов по внешним ссылкам пока нет.')}</p>`}</div>
@@ -72,7 +114,7 @@ function vkBlock(v) {
   if (!v?.connected) return '<p class="an-muted">Охват сообщества, посетители и отписки появятся после подтверждения бизнес-профиля в кабинете VK ID и входа «Войти через VK ID» в карточке «ВКонтакте». Цифры постов уже собираются сервисным ключом.</p>';
   if (v.error) return `<p class="an-muted">${esc(v.error)}</p>`;
   const sum = (k) => v.days.reduce((a, d) => a + d[k], 0);
-  return `<div class="an-site"><section class="an-tile"><header><span class="chip" style="--c:#4c8dff">Сообщество VK</span><span class="an-muted">30 дней</span></header>
+  return `<div class="an-site"><section class="an-tile"><header><span class="chip" style="--c:#4c8dff">Сообщество VK</span><span class="an-muted">${span(A.period)}</span></header>
     <div class="an-big">${fmt(Math.round(sum('reach') / Math.max(1, v.days.length)))}</div><div class="an-sub">охват в день, в среднем · из них подписчиков ${fmt(Math.round(sum('reach_subscribers') / Math.max(1, v.days.length)))}</div>
     ${spark(v.days.map((d) => ({ day: d.day, count: d.reach })), 'Охват по дням')}</section>
     <div class="an-kv"><div><b>${fmt(sum('visitors'))}</b><span>посетителей</span></div><div><b>${fmt(sum('views'))}</b><span>просмотров страницы</span></div>
@@ -114,19 +156,27 @@ function table(posts, platforms) {
       <td class="an-act">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть">↗</a>` : ''}<button class="link small" data-removed="${p.id}" title="Удалили на площадке — убрать из аналитики">✕</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
+let seq = 0;
 export async function renderAnalytics(el, colors, api) {
-  A = await api('GET', '/api/analytics');
+  const my = ++seq; // быстро переключили период — рисуем только последний ответ
+  el.classList.add('an-loading'); // пока грузится — прежние цифры бледнее, без прыжка разметки
+  let a;
+  try { a = await api('GET', `/api/analytics?${query()}`); } finally { if (my === seq) el.classList.remove('an-loading'); }
+  if (my !== seq) return;
+  A = a;
   const P = Object.fromEntries(Object.entries(A.platforms).map(([k, p]) => [k, { ...p, color: colors[k] }]));
-  const first = Object.values(A.platforms).flatMap((p) => p.followers.map((f) => f.day)).sort()[0];
+  const first = A.recordedFrom;
   el.innerHTML = `
-    <div class="an-head"><h2>Аналитика</h2><span class="an-muted">${first ? `подписчики записываются с ${dayRu(first)}` : ''}</span>
+    <div class="an-head"><h2>Аналитика</h2><span class="an-muted">${span(A.period)}${first && first > A.period.from ? ` · подписчиков записываем с ${dayRu(first)}` : ''}</span>
       <button class="ghost small" id="an-refresh">Обновить цифры</button></div>
+    ${controls()}
+    <h3 class="an-h">Подписчики <span class="an-muted">· прирост за период</span></h3>
     <div class="an-tiles">${Object.entries(P).map(([k, p]) => tile(k, p, p.color)).join('')}</div>
     <h3 class="an-h">Прослушивания <span class="an-muted">· вносятся вручную раз в месяц</span></h3>${music(A.music)}
     <h3 class="an-h">ВКонтакте <span class="an-muted">· сообщество</span></h3>${vkBlock(A.vk)}
-    <h3 class="an-h">Сайт <span class="an-muted">· Яндекс Метрика</span></h3>${site(A.site)}
-    <h3 class="an-h">Средние просмотры на публикацию</h3>${bars(A.posts, P)}
-    <h3 class="an-h">Публикации <span class="an-muted">· нажмите на заголовок столбца, чтобы отсортировать</span></h3>${table(A.posts, P)}
+    <h3 class="an-h">Сайт <span class="an-muted">· Яндекс Метрика · посетители ${A.period.group === 'week' ? 'по неделям' : 'по дням'}</span></h3>${site(A.site, A.period.group)}
+    <h3 class="an-h">Средние просмотры на публикацию <span class="an-muted">· публикации за период</span></h3>${bars(A.posts, P)}
+    <h3 class="an-h">Публикации <span class="an-muted">· вышедшие за период · нажмите на заголовок столбца, чтобы отсортировать</span></h3>${table(A.posts, P)}
     <ul class="an-limits">${Object.values(P).map((p) => `<li><b>${esc(p.title)}:</b> ${esc(p.limit)}</li>`).join('')}</ul>`;
   el.querySelector('#an-refresh').onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = 'Собираю…';
@@ -143,6 +193,20 @@ export async function renderAnalytics(el, colors, api) {
     await api('POST', `/api/targets/${b.dataset.removed}/removed`, {});
     renderAnalytics(el, colors, api);
   };
+  const again = () => { try { localStorage.setItem('an-range', JSON.stringify(R)); } catch { /* не запомнили — не страшно */ } renderAnalytics(el, colors, api).catch((e) => alert(e.message)); };
+  for (const b of el.querySelectorAll('[data-preset]')) b.onclick = () => {
+    R.preset = b.dataset.preset;
+    if (R.preset === 'custom' && !R.from) { R.from = A.period.from; R.to = A.period.to; }
+    again();
+  };
+  for (const b of el.querySelectorAll('[data-group]')) b.onclick = () => { R.group = b.dataset.group; again(); };
+  for (const i of el.querySelectorAll('[data-d]')) i.onchange = () => { if (i.value) { R[i.dataset.d] = i.value; again(); } };
+  const tip = el.querySelector('.an-tip');
+  for (const g of el.querySelectorAll('.an-col')) {
+    g.onmousemove = (e) => { const box = tip.parentElement.getBoundingClientRect(); tip.hidden = false; tip.textContent = g.dataset.tip;
+      tip.style.left = `${Math.min(box.width - tip.offsetWidth, Math.max(0, e.clientX - box.left - tip.offsetWidth / 2))}px`; tip.style.top = `${e.clientY - box.top - 40}px`; g.classList.add('on'); };
+    g.onmouseleave = () => { tip.hidden = true; g.classList.remove('on'); };
+  }
   for (const th of el.querySelectorAll('[data-sort]')) th.onclick = () => {
     sort = { key: th.dataset.sort, dir: sort.key === th.dataset.sort ? -sort.dir : -1 };
     renderAnalytics(el, colors, api);

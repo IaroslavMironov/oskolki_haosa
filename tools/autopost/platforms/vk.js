@@ -93,7 +93,7 @@ async function publish({ account: acc, format, files, caption, progress }) {
 
 /*
  * Цифры постов и клипов — ключом администратора (VK ID): ключ сообщества их не отдаёт (ошибка 27).
- * Посты выкладывает человек, ссылку может не вставить — тогда ищем запись сами: ближайшая к плановому времени,
+ * Посты выкладывает человек, ссылку не вставляет — ищем запись сами: ближайшая к плановому времени (или к «✓ Выложил», если раньше),
  * вышедшая не раньше чем за 6 часов до него и ещё не привязанная к другой публикации.
  * ponytail: сопоставление по времени; два поста одного вида в одни сутки могут перепутаться — тогда вставить ссылку руками.
  */
@@ -105,7 +105,9 @@ async function findOwn(target, gid) {
   if (!r) return null;
   const taken = new Set(all("select remote_id from targets where platform='vk' and (remote_id is not null or url is not null) and id<>?", target.id)
     .map((x) => REF.exec(x.remote_id || '')?.[0] || REF.exec(x.url || '')?.[0]));
-  const plan = Date.parse(target.planned_at) / 1000, until = Date.parse(target.published_at || new Date().toISOString()) / 1000 + 7200;
+  // Отсчёт — от плана или от «✓ Выложил», что раньше: клип бывает выложен утром, задолго до плана (21.11 — за 7 часов).
+  const marked = Date.parse(target.published_at || new Date().toISOString()) / 1000;
+  const plan = Math.min(Date.parse(target.planned_at) / 1000, marked), until = marked + 7200;
   const vid = (x) => x.attachments?.find((a) => a.type === 'video')?.video;
   const best = (r.items || []).map((x) => ({ x, ref: clip ? (vid(x) ? `clip${vid(x).owner_id}_${vid(x).id}` : null) : vid(x)?.type === 'short_video' ? null : `wall-${gid}_${x.id}` }))
     .filter(({ ref }) => ref)
@@ -138,10 +140,11 @@ async function stats({ target, account: acc }) {
   return { views: v.views ?? null, likes: v.likes?.count ?? 0, comments: v.comments ?? 0, shares: v.reposts?.count ?? 0 };
 }
 
-/** Сообщество по дням за 30 дней: охват, посетители, подписались/отписались. null — VK ID не подключён. */
-export async function communityStats(acc) {
-  const from = Math.floor(Date.now() / 1000) - 30 * 86400;
-  const r = await vkAdmin('stats.get', { group_id: acc.secret.gid, timestamp_from: from, interval: 'day', extended: 1 });
+/** Сообщество по дням за период (по умолчанию 30 дней): охват, посетители, подписались/отписались. null — VK ID не подключён. */
+export async function communityStats(acc, from, to) { // from/to — дни по Москве (2026-11-01); без них — последние 30 дней
+  const ts = (d, end) => Math.floor(Date.parse(`${d}T${end ? '23:59:59' : '00:00:00'}+03:00`) / 1000);
+  const range = from ? { timestamp_from: ts(from), timestamp_to: ts(to, true) } : { timestamp_from: Math.floor(Date.now() / 1000) - 30 * 86400 };
+  const r = await vkAdmin('stats.get', { group_id: acc.secret.gid, ...range, interval: 'day', extended: 1 });
   if (!r) return null;
   return r.map((d) => ({ day: new Date(d.period_from * 1000 + 3 * 3600e3).toISOString().slice(0, 10), reach: d.reach?.reach ?? 0, reach_subscribers: d.reach?.reach_subscribers ?? 0,
     visitors: d.visitors?.visitors ?? 0, views: d.visitors?.views ?? 0, subscribed: d.activity?.subscribed ?? 0, unsubscribed: d.activity?.unsubscribed ?? 0 }))

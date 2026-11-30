@@ -23,6 +23,7 @@ for (const [f, s] of [[clip, '108x192'], [wide, '192x108']]) {
 const rel = (f) => path.relative(REPO, f);
 saveAccount('youtube', { title: 'тест', secret: {} });
 
+const realYoutube = { publish: PLATFORMS.youtube.publish, finish: PLATFORMS.youtube.finish };
 let calls = 0, behaviour = () => ({ id: 'v1', url: 'https://youtube.com/shorts/v1' });
 PLATFORMS.youtube.publish = async (ctx) => { calls++; return behaviour(ctx); };
 
@@ -169,6 +170,82 @@ test('задачи после публикации: комментарий ос�
   assert.match(JSON.parse(T(b).tasks)[0].note, /нет права/);
 });
 
+test('обложка не встала — ролик скрыт («ждёт»), Глашатай сам повторяет и открывает; комментарий — после открытия', async () => {
+  const id = target();
+  run("update posts set comment='слушать в профиле', cover_sec=1 where id=(select post_id from targets where id=?)", id);
+  behaviour = () => ({ id: 'v9', url: 'https://youtube.com/shorts/v9', pending: true, coverPending: true, note: 'ролик загружен скрытым' });
+  const said = [];
+  PLATFORMS.youtube.comment = async ({ text }) => { said.push(text); };
+  let tries = 0, fail = true;
+  PLATFORMS.youtube.finish = async ({ target: t }) => { tries++; assert.equal(t.remote_id, 'v9'); if (fail) throw new Error('нет связи'); return { url: 'https://youtube.com/shorts/v9' }; };
+  try {
+    await publishDue();
+    assert.equal(T(id).status, 'due');
+    assert.equal(T(id).url, 'https://youtube.com/shorts/v9');
+    assert.deepEqual(said, [], 'комментарий под скрытым роликом не оставляем');
+    await publishDue();
+    assert.equal(tries, 0, 'повтор не чаще раза в 10 минут');
+    const old = () => run('update targets set updated_at=? where id=?', new Date(Date.now() - 11 * 60_000).toISOString(), id);
+    old(); await publishDue();
+    assert.equal(tries, 1);
+    assert.equal(T(id).status, 'due');
+    assert.match(T(id).error, /нет связи/);
+    fail = false; old(); await publishDue();
+    assert.equal(T(id).status, 'published');
+    assert.deepEqual(said, ['слушать в профиле']);
+    assert.deepEqual(JSON.parse(T(id).tasks).filter((x) => !x.done), []);
+    // не получается 12 часов (или ошибка, которую повтор не исправит) — одно сообщение человеку и больше не повторяем
+    const g = target({ at: new Date(Date.now() - 13 * 3600e3).toISOString(), status: 'draft' });
+    run("update targets set status='due', mode='auto', remote_id='v10', updated_at=? where id=?", new Date(Date.now() - 11 * 60_000).toISOString(), g);
+    fail = true; tries = 0;
+    await publishDue();
+    assert.equal(tries, 1);
+    assert.ok(T(g).reminded_at, 'сдались — отмечено');
+    run('update targets set updated_at=? where id=?', new Date(Date.now() - 11 * 60_000).toISOString(), g);
+    await publishDue();
+    assert.equal(tries, 1, 'после «сдались» не повторяем');
+  } finally {
+    behaviour = () => ({ id: 'v1', url: 'https://youtube.com/shorts/v1' });
+    PLATFORMS.youtube.finish = realYoutube.finish;
+    delete PLATFORMS.youtube.comment;
+  }
+});
+
+test('YouTube по-настоящему: с обложкой грузит скрытым; обложку не пустили — ролик остаётся скрытым, без повторной загрузки', async () => {
+  const realFetch = globalThis.fetch, seen = [], up = [];
+  globalThis.fetch = async (url, o = {}) => {
+    const u = String(url);
+    if (u.includes('resumable')) { seen.push(JSON.parse(o.body).status.privacyStatus); return new Response('{}', { headers: { location: 'https://up/s' } }); }
+    if (u === 'https://up/s') return Response.json({ id: 'V' });
+    if (u.includes('processingDetails')) return Response.json({ items: [{ processingDetails: { processingStatus: 'succeeded' } }] });
+    if (u.includes('thumbnails')) return Response.json({ error: { message: 'нет расширенных функций' } }, { status: 403 });
+    seen.push(`лишний запрос ${u}`); return Response.json({});
+  };
+  try {
+    const r = await realYoutube.publish({ account: { secret: { access: 'a', until: Date.now() + 1e6 } }, files: [clip], caption: 'тест', title: 'Т', progress: () => {},
+      uploaded: (x) => up.push(x.id), cover: { sec: 1 } });
+    assert.deepEqual(seen, ['private'], 'загружен скрытым и не открыт');
+    assert.deepEqual(up, ['V'], 'id запомнен сразу после загрузки');
+    assert.equal(r.pending, true); assert.equal(r.coverPending, true); assert.equal(r.permanent, true);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test('Период аналитики: по умолчанию 30 дней, будущее обрезается, даты меняются местами; публикации — только за период', async () => {
+  const { period, analyticsState } = await import('./analytics.js');
+  const t = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  const d = period();
+  assert.equal(d.to, t); assert.equal(d.group, 'day');
+  assert.equal((Date.parse(d.to) - Date.parse(d.from)) / 864e5, 29);
+  assert.deepEqual(period({ from: '2026-11-20', to: '2026-11-10', group: 'week' }), { from: '2026-11-10', to: '2026-11-20', group: 'week' });
+  assert.equal(period({ from: 'вчера', to: '2999-01-01' }).to, t);
+  assert.equal(period({ from: '2026-02-31', to: '2026-03-10' }).from, '2026-02-09', 'несуществующая дата — как не указанная');
+  const pid = Number(run("insert into posts (title, kind, caption, media) values ('период','text','','[]')").lastInsertRowid);
+  for (const at of ['2026-11-09T20:59:00.000Z', '2026-11-09T21:00:00.000Z', '2026-11-20T20:59:00.000Z', '2026-11-20T21:00:00.000Z'])
+    run("insert into targets (post_id, platform, format, planned_at, mode, status, published_at) values (?,?,?,?,?,?,?)", pid, 'telegram', 'post', at, 'auto', 'published', at);
+  const got = analyticsState(period({ from: '2026-11-10', to: '2026-11-20' })).posts.filter((p) => p.post_id === pid).map((p) => p.published_at).sort();
+  assert.deepEqual(got, ['2026-11-09T21:00:00.000Z', '2026-11-20T20:59:00.000Z'], 'границы — полночь по Москве');
+});
+
 test('Метрика: «соцсети» раскладываются по сетям, пустые метки отброшены; без токена — «не подключено»', async () => {
   const { siteState } = await import('./analytics.js');
   const { saveSetting } = await import('./secrets.js');
@@ -177,17 +254,25 @@ test('Метрика: «соцсети» раскладываются по се�
   const rows = { 'ym:s:date': [[null, '2026-11-17', 5, 4], [null, '2026-11-18', 9, 7]], 'ym:s:lastTrafficSource': [['social', 'Переходы из социальных сетей', 8], ['direct', 'Прямые заходы', 6]],
     'ym:s:lastSocialNetwork': [['vk', 'ВКонтакте', 5], ['tg', 'Telegram', 3]], 'ym:s:lastUTMSource': [[null, null, 10], ['tiktok', 'tiktok', 4]],
     'ym:el:URL': [[null, 'https://music.yandex.ru/artist/1', 3], [null, 'https://vk.ru/artist/2', 2], [null, 'https://vk.ru/oskolki_haosa', 4], [null, 'https://music.yandex.ru/album/9', 1]] };
-  const real = globalThis.fetch;
+  rows['ym:s:startOfWeek'] = [[null, '2026-11-16', 14, 9]];
+  const real = globalThis.fetch, asked = [];
   globalThis.fetch = async (url) => {
-    const d = new URL(url).searchParams.get('dimensions');
-    return { ok: true, json: async () => ({ data: rows[d].map(([id, name, ...n]) => ({ dimensions: [{ id, name }], metrics: n })), totals: d === 'ym:s:date' ? [14, 9] : [] }) };
+    const q = new URL(url).searchParams, d = q.get('dimensions'); asked.push([d, q.get('date1'), q.get('date2')]);
+    return { ok: true, json: async () => ({ data: rows[d].map(([id, name, ...n]) => ({ dimensions: [{ id, name }], metrics: n })), totals: /date|Week/.test(d) ? [14, 9] : [] }) };
   };
   try {
-    const s = await siteState(true);
+    const { period } = await import('./analytics.js');
+    const s = await siteState(true, period({ from: '2026-11-16', to: '2026-11-18' }));
+    assert.ok(asked.every(([, a, b]) => a === '2026-11-16' && b === '2026-11-18'), 'все запросы — за выбранный период');
     assert.deepEqual(s.sources, [{ name: 'Прямые заходы', visits: 6 }, { name: 'ВКонтакте', visits: 5 }, { name: 'Telegram', visits: 3 }]);
     assert.deepEqual(s.utm, [{ name: 'tiktok', visits: 4 }]);
-    assert.equal(s.days[1].users, 7);
+    assert.deepEqual(s.days.map((d) => [d.day, d.users]), [['2026-11-16', 0], ['2026-11-17', 4], ['2026-11-18', 7]], 'день без визитов — ноль, а не пропуск');
     assert.equal(s.users, 9); // итог за период из Метрики, а не 4+7
+    const w = await siteState(false, period({ from: '2026-11-18', to: '2026-11-24', group: 'week' }));
+    assert.deepEqual(w.days.map((d) => [d.day, d.visits]), [['2026-11-16', 14], ['2026-11-23', 0]], 'недели с понедельника');
+    rows['ym:s:startOfWeek'] = [[null, '2026-11-18', 14, 9]]; // неполную первую неделю Метрика может подписать датой начала периода
+    const w2 = await siteState(true, period({ from: '2026-11-18', to: '2026-11-24', group: 'week' }));
+    assert.equal(w2.days[0].visits, 14, 'неполная неделя не теряется');
     assert.deepEqual(s.links, [{ name: 'Яндекс Музыка', clicks: 4, listen: true }, { name: 'Сообщество VK', clicks: 4, listen: false }, { name: 'VK Музыка', clicks: 2, listen: true }]);
   } finally { globalThis.fetch = real; }
 });
@@ -217,6 +302,10 @@ test('VK: ручной пост находится на стене по врем
     const b = mk('2026-11-20T16:00:00.000Z', '2026-11-20T22:00:00.000Z'); // отметили «выложил» позже — пост 52 в окне
     await PLATFORMS.vk.stats({ target: get('select * from targets where id=?', b), account: { secret: { gid: '7' } } });
     assert.equal(get('select remote_id from targets where id=?', b).remote_id, 'wall-7_52'); // 51 уже занят
+    // выложили утром, за 9 часов до плана, и сразу отметили (21.11 так и было) — находим по «✓ Выложил»
+    const c = mk('2026-11-20T16:00:00.000Z', new Date((plan - 9 * 3600 + 1800) * 1000).toISOString());
+    await PLATFORMS.vk.stats({ target: get('select * from targets where id=?', c), account: { secret: { gid: '7' } } });
+    assert.equal(get('select remote_id from targets where id=?', c).remote_id, 'wall-7_50'); // за 9 часов до плана, но сразу перед «✓ Выложил»
   } finally { globalThis.fetch = real; }
 });
 
