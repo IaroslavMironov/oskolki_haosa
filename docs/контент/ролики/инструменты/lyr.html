@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Unicase:wght@600&family=Cormorant+Garamond:ital,wght@0,600;1,500&family=Spectral:wght@500&display=swap" rel="stylesheet">
+<style>html,body{margin:0;background:transparent}canvas{display:block}</style></head>
+<body><canvas id="c" width="1080" height="1920"></canvas>
+<script>
+/* Слой поверх ролика «Письмо» (песня «Корона горит» 124.3–150.45 с): кинетический текст как в роликах «Ворожеи» (render.html), искры, концовка.
+   Время слов — в секундах песни; в рилсе: до 150 с — t = песня − 94.5, после — t = песня − 105.5 (склейка звука). */
+const W = 1080, H = 1920, AURA = '164,107,255';
+const c = document.getElementById('c'), X = c.getContext('2d');
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const cl = k => Math.min(1, Math.max(0, k)), ease = k => 1 - Math.pow(1 - cl(k), 3);
+const R = s => s - 124.3;
+const L = (text, times, end) => ({ words: text.split(' ').map((w, i) => ({ w, a: R(times[i]) })), end: R(end) });
+const LINES = [
+  L('Ты думал, девчонки сгорели в огне', [125.1, 125.4, 125.8, 126.97, 127.88, 128.01], 128.9),
+  L('Мы стали тенью на твоей стене', [129.0, 129.29, 130.03, 130.75, 131.04, 131.77], 133.2),
+  L('Мири не плачет, клинок обнажён', [133.4, 133.8, 134.1, 134.88, 135.64], 136.8),
+  L('Каждый твой стражник на смерть обречён', [137.0, 137.66, 138.1, 138.98, 139.2, 139.86], 141.5),
+  L('Молот Вулкана сломает гранит', [141.8, 142.2, 142.91, 143.61], 144.45),
+  L('Никто твои кости не защитит', [144.55, 145.18, 145.68, 146.31, 146.57], 147.0),
+  L('Прячься, предатель —', [147.1, 147.6], 148.95),
+  L('Корона горит', [149.09, 149.88], 150.45),
+  L('В каждом камне замка мой отец вопит', [150.49, 150.59, 151.23, 151.76, 152.34, 152.72, 153.18], 154.4),
+];
+const END_AT = 999, DUR = 30.0;
+async function init() {
+  for (const f of ['600 82px "Cormorant Garamond"', 'italic 500 54px "Cormorant Garamond"', '600 150px "Cormorant Unicase"', '500 30px Spectral']) await document.fonts.load(f);
+  await document.fonts.ready;
+}
+const EMB = Array.from({ length: 60 }, () => ({ x: rnd() * W, sp: 80 + rnd() * 180, ph: rnd() * 3000, sz: .8 + rnd() * 2.6, sw: 10 + rnd() * 30, f: .5 + rnd() * 1.5, g: rnd() < .5 }));
+function embers(x, t, a) {
+  x.save(); x.globalCompositeOperation = 'lighter';
+  for (const e of EMB) {
+    const y = H + 60 - ((t * e.sp + e.ph) % (H + 200)), xx = e.x + Math.sin(t * e.f + e.ph) * e.sw, fl = .5 + .5 * Math.sin(t * 9 * e.f + e.ph), col = e.g ? '214,163,92' : AURA;
+    const g = x.createRadialGradient(xx, y, 0, xx, y, e.sz * 5); g.addColorStop(0, `rgba(${col},${a * fl})`); g.addColorStop(1, `rgba(${col},0)`);
+    x.fillStyle = g; x.fillRect(xx - e.sz * 5, y - e.sz * 5, e.sz * 10, e.sz * 10);
+  }
+  x.restore();
+}
+function wrap(x, words, max) {
+  const rows = [[]]; let w = 0; const sp = x.measureText(' ').width;
+  for (const o of words) { const ww = x.measureText(o.w).width; if (w + ww > max && rows[rows.length - 1].length) { rows.push([]); w = 0; } rows[rows.length - 1].push({ ...o, ww }); w += ww + sp; }
+  return rows;
+}
+function lyrics(x, t, cy) {
+  LINES.forEach((ln) => {
+    const a0 = ln.words[0].a, end = ln.end;
+    if (t < a0 - .05 || t > end) return;
+    const out = cl((t - (end - .25)) / .25);
+    x.save(); x.globalAlpha = 1 - out; x.translate(0, -out * 60);
+    const size = 82; x.font = `600 ${size}px "Cormorant Garamond"`; x.textBaseline = 'alphabetic';
+    const rows = wrap(x, ln.words, 960), lh = size * 1.12, sp = x.measureText(' ').width;
+    rows.forEach((row, ri) => {
+      const rw = row.reduce((s, o) => s + o.ww, 0) + sp * (row.length - 1); let xx = (W - rw) / 2;
+      const y = cy + (ri - (rows.length - 1) / 2) * lh + size * .35;
+      row.forEach(o => {
+        const k = ease((t - o.a) / .22), i = ln.words.findIndex(w => w.a === o.a && w.w === o.w), next = ln.words[i + 1]?.a ?? end;
+        const hot = t >= o.a && t < next;
+        if (k > 0) {
+          x.save(); x.globalAlpha = k; x.translate(0, (1 - k) * 26);
+          x.shadowColor = hot ? `rgba(${AURA},.95)` : 'rgba(0,0,0,.95)'; x.shadowBlur = hot ? 34 : 18;
+          x.fillStyle = hot ? '#ffffff' : '#ecdccf'; x.fillText(o.w, xx, y);
+          x.restore();
+        }
+        xx += o.ww + sp;
+      });
+    });
+    x.restore();
+  });
+}
+function topLine(x, t) {
+  const k = ease((t - .3) / .5) * (1 - cl((t - 4.6) / .5)); if (k <= 0) return;
+  x.save(); x.globalAlpha = k; x.textAlign = 'center'; x.font = '500 30px Spectral'; x.letterSpacing = '8px'; x.fillStyle = '#d6a35c';
+  x.shadowColor = 'rgba(0,0,0,.95)'; x.shadowBlur = 16; x.fillText('ОСКОЛКИ ХАОСА · КОРОНА ГОРИТ', W / 2, 200); x.restore();
+}
+function logoMark(x, cx, cy, s, a, t) {
+  x.save(); x.globalAlpha = a; x.translate(cx, cy); x.scale(s, s);
+  x.save(); x.translate(-48, -268); x.scale(1.5, 1.5); x.strokeStyle = x.fillStyle = '#d6a35c'; x.lineWidth = 3; x.lineJoin = x.lineCap = 'round'; x.shadowColor = 'rgba(214,163,92,.7)'; x.shadowBlur = 18;
+  x.beginPath(); [[10, 46], [6, 20], [20, 32], [32, 12], [44, 32], [58, 20], [54, 46]].forEach(([p, q], i) => i ? x.lineTo(p, q) : x.moveTo(p, q)); x.closePath(); x.stroke();
+  x.beginPath(); x.moveTo(12, 52); x.lineTo(52, 52); x.stroke(); x.beginPath(); x.arc(32, 34, 3, 0, 7); x.fill(); x.restore();
+  x.textAlign = 'center'; x.font = '600 158px "Cormorant Unicase"'; x.letterSpacing = '6px'; x.shadowColor = 'rgba(0,0,0,.9)'; x.shadowBlur = 30; x.fillStyle = '#f3e2d6'; x.fillText('ОСКОЛКИ', 0, -18);
+  const v = .9 + .1 * Math.sin(t * 5.2); x.font = '600 184px "Cormorant Unicase"'; x.letterSpacing = '14px';
+  for (const [b, al] of [[110, .5], [50, .8], [22, 1]]) { x.shadowColor = `rgba(255,45,149,${al * v})`; x.shadowBlur = b; x.fillStyle = '#ff2d95'; x.fillText('ХАОСА', 0, 150); }
+  x.shadowBlur = 4; x.shadowColor = 'rgba(255,230,245,.9)'; x.fillStyle = '#ffd0e8'; x.fillText('ХАОСА', 0, 150);
+  x.restore();
+}
+function endCard(x, t) {
+  const u = t - END_AT; if (u < 0) return;
+  const k = ease(u / .6);
+  x.save(); x.globalAlpha = k; x.fillStyle = '#06040a'; x.fillRect(0, 0, W, H); x.restore();
+  { const g = x.createRadialGradient(W / 2, 900, 60, W / 2, 900, 900); g.addColorStop(0, `rgba(${AURA},${.14 * k})`); g.addColorStop(1, `rgba(${AURA},0)`); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+  embers(x, t, .8 * k);
+  x.save(); const zs = 1 + .025 * u; x.translate(W / 2, H / 2); x.scale(zs, zs); x.translate(-W / 2, -H / 2);
+  const txt = (s, font, y, col, al, ls = '0px', glow) => { x.save(); x.globalAlpha = al; x.textAlign = 'center'; x.font = font; x.letterSpacing = ls; x.fillStyle = col; if (glow) { x.shadowColor = glow; x.shadowBlur = 30; } x.fillText(s, W / 2, y); x.restore(); };
+  logoMark(x, W / 2, 640, .72, k, t);
+  txt('БАГРОВАЯ БОЙНЯ', '600 96px "Cormorant Unicase"', 1060, '#ffd9d2', ease((u - .25) / .6), '3px', `rgba(${AURA},.9)`);
+  txt('OSKOLKIHAOSA.RU', '500 32px Spectral', 1220, '#f3e2d6', ease((u - .5) / .6), '12px', 'rgba(255,45,149,.6)');
+  x.restore();
+}
+function say(x, t, t0, t1, lines, y, size) {
+  const k = ease((t - t0) / .3) * (1 - cl((t - (t1 - .3)) / .3)); if (k <= 0) return;
+  x.save(); x.globalAlpha = k; x.textAlign = 'center'; x.font = `600 ${size}px "Cormorant Garamond"`; x.fillStyle = '#fff4e6';
+  x.shadowColor = 'rgba(0,0,0,.95)'; x.shadowBlur = 24;
+  lines.forEach((l, i) => x.fillText(l, W / 2, y + i * size * 1.15));
+  x.restore();
+}
+function hook(x, t) {
+  say(x, t, 0, 1.75, ['Он убил брата', 'ради трона'], 235, 78);
+  say(x, t, 1.75, 3.8, ['Через тринадцать лет', 'ему пришло письмо'], 235, 74);
+  // финал
+  const k = ease((t - 24.5) / .5); if (k <= 0) return;
+  x.save(); x.globalAlpha = k; x.textAlign = 'center'; x.font = '600 120px "Cormorant Garamond"'; x.fillStyle = '#fff1e0';
+  x.shadowColor = 'rgba(0,0,0,.95)'; x.shadowBlur = 40; x.fillText('Они выжили', W / 2, 1235); for (const [b, al] of [[50, .55], [18, .85]]) { x.shadowColor = `rgba(255,120,40,${al})`; x.shadowBlur = b; x.fillText('Они выжили', W / 2, 1235); }
+  const k2 = ease((t - 27.3) / .6); if (k2 > 0) { x.shadowBlur = 16; x.shadowColor = 'rgba(0,0,0,.95)'; x.globalAlpha = k * k2; x.font = '500 30px Spectral'; x.letterSpacing = '8px'; x.fillStyle = '#d6a35c'; x.fillText('ОСКОЛКИ ХАОСА · КОРОНА ГОРИТ', W / 2, 1125); }
+  x.restore();
+}
+window.render = t => {
+  X.clearRect(0, 0, W, H);
+  // затемнение снизу под текст
+  const g = X.createLinearGradient(0, 1050, 0, H); g.addColorStop(0, 'rgba(6,4,10,0)'); g.addColorStop(1, 'rgba(6,4,10,.75)'); X.fillStyle = g; X.fillRect(0, 1050, W, H - 1050);
+  embers(X, t, .5);
+  hook(X, t);
+  lyrics(X, t, 1400);
+  endCard(X, t);
+};
+window.DUR = DUR;
+window.ready = init();
+</script></body></html>

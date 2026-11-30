@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;1,500&family=Cormorant+Unicase:wght@500;600&family=Spectral:wght@400&display=swap" rel="stylesheet">
+<style>html,body{margin:0;background:#07060a}canvas{display:block}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script src="song.js"></script>
+<script>
+/* Полное видео с текстом песни (16:9). Кадр t → render(t). Данные — window.SONG (song.js рядом). */
+const W = 1920, H = 1080, S = window.SONG, AURA = S.aura, AR = AURA.match(/\w\w/g).map(h => parseInt(h, 16)).join(',');
+const c = document.getElementById('c'), X = c.getContext('2d');
+const cl = k => Math.min(1, Math.max(0, k)), ease = k => { k = cl(k); return k * k * (3 - 2 * k); }, out3 = k => 1 - Math.pow(1 - cl(k), 3);
+const lerp = (a, b, k) => a + (b - a) * k;
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const IMG = {}, BLUR = {};
+const PAGE = { x: 150, y: 70, w: 627, h: 940 }, FULL = { x: 0, y: 0, w: W, h: H };
+
+async function init() {
+  for (const f of ['600 66px "Cormorant Garamond"', 'italic 500 40px "Cormorant Garamond"', '600 120px "Cormorant Unicase"', '500 28px "Cormorant Unicase"', '400 26px Spectral']) await document.fonts.load(f, 'АаБбЁё Летопись QW');
+  const names = [...new Set(S.scenes.map(s => s.img).concat(['seal']))];
+  await Promise.all(names.map(n => new Promise(r => { const i = new Image(); i.onload = r; i.src = S.dir + n + (n === 'seal' ? '.webp' : '.jpg'); IMG[n] = i; })));
+  for (const n of names) { // размытый фон заранее: на каждом кадре blur дорогой
+    const b = document.createElement('canvas'); b.width = 480; b.height = 270; const x = b.getContext('2d');
+    x.filter = 'blur(14px) brightness(.38) saturate(1.15)'; cover(x, IMG[n], -40, -40, 560, 350, .5, 1); BLUR[n] = b;
+  }
+}
+// картинка «покрывает» прямоугольник; fy — какая часть по высоте видна (0 верх … 1 низ), z — увеличение
+function cover(x, img, rx, ry, rw, rh, fy, z, fx = .5) {
+  const s = Math.max(rw / img.width, rh / img.height) * z, w = img.width * s, h = img.height * s;
+  x.drawImage(img, rx + (rw - w) * fx, ry + (rh - h) * fy, w, h);
+}
+const sceneAt = t => S.scenes.findIndex(s => t >= s.t0 && t < s.t1);
+// режим: 0 — страница (А), 1 — сцена на весь экран (Б); плавный переход 1.2 с вокруг смены
+function modeAt(t) {
+  let m = S.scenes[0].mode === 'B' ? 1 : 0;
+  for (const s of S.scenes) { const v = s.mode === 'B' ? 1 : 0; if (t >= s.t0 - .5) m = lerp(m, v, ease((t - (s.t0 - .5)) / 1.0)); }
+  return m;
+}
+const rectAt = m => ({ x: lerp(PAGE.x, 0, m), y: lerp(PAGE.y, 0, m), w: lerp(PAGE.w, W, m), h: lerp(PAGE.h, H, m) });
+
+function drawScene(t, s, a, r, m) {
+  const u = (t - s.t0) / (s.t1 - s.t0 + .9), img = IMG[s.img];
+  const fy = lerp(s.fy0 ?? .4, s.fy1 ?? .55, u) , z = lerp(s.z0 ?? 1.0, s.z1 ?? 1.07, u);
+  X.save(); X.globalAlpha = a;
+  X.beginPath(); X.rect(r.x, r.y, r.w, r.h); X.clip();
+  // в режиме Б кадр 16:9 из вертикальной картинки: смотрим окно с fy; в А — почти целиком
+  cover(X, img, r.x, r.y, r.w, r.h, lerp(fy, s.fyB ?? fy, m), z);
+  X.restore();
+}
+
+/* ---------- искры: embers.js сайта один в один (шаг 1/60 с, экран 1440×810 как на ноутбуке, вывод ×4/3) ---------- */
+const SW = 1440, SH = 810, K = W / SW;
+const hexRgb = k => [1, 3, 5].map(i => parseInt(k.slice(i, i + 2), 16));
+const upA = (v, d) => v.map(c => Math.min(255, c + d));
+function sprite(base, hot) {
+  const s = 32, cv = document.createElement('canvas'); cv.width = cv.height = s; const x = cv.getContext('2d'), g = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  const rgba = (v, a) => `rgba(${v[0]},${v[1]},${v[2]},${a})`;
+  g.addColorStop(0, rgba(hot, 1)); g.addColorStop(.2, rgba(hot, 1)); g.addColorStop(.27, rgba(base, .32)); g.addColorStop(.6, rgba(base, .12)); g.addColorStop(1, rgba(base, 0));
+  x.fillStyle = g; x.fillRect(0, 0, s, s); return cv;
+}
+const COLORS = { ember: [[255, 150, 60], [255, 190, 110], [255, 45, 149]] };
+const PALC = {};
+const palOf = k => PALC[k] || (PALC[k] = COLORS[k] ? COLORS[k].map(c => sprite(c, upA(c, 60))) : (c => [sprite(c, upA(c, 90)), sprite(upA(c, 90), [255, 248, 240]), sprite(c, c)])(hexRgb(k)));
+let parts = [], impulse = 0, simT = -1 / 60, beatI = 0, glow = null;
+function spawn(x, y, o = {}) {
+  const pal = palOf(o.pal || 'ember');
+  parts.push({ x, y, vx: o.vx ?? (rnd() - .5) * .4, vy: o.vy ?? -(.3 + rnd() * .9), life: 0, max: o.max ?? 220 + rnd() * 260, size: o.size ?? .6 + rnd() * 1.8, seed: rnd() * 100, img: pal[Math.floor(rnd() * pal.length)], ambient: !!o.ambient, z: 1 });
+}
+function emit(r, hex, n, big = 1) { // r — в координатах видео; big — крупнее и дальше (сильное слово)
+  if (parts.length > 320) return;
+  r = { left: r.x / K, top: r.y / K, width: r.w / K, height: r.h / K };
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2, per = 2 * (r.width + r.height);
+  for (let i = 0; i < n; i++) {
+    let d = rnd() * per, x, y;
+    if (d < r.width) { x = r.left + d; y = r.top; } else if ((d -= r.width) < r.width) { x = r.left + d; y = r.top + r.height; } else if ((d -= r.width) < r.height) { x = r.left; y = r.top + d; } else { x = r.left + r.width; y = r.top + d - r.height; }
+    const dx = x - cx, dy = y - cy, l = Math.hypot(dx, dy) || 1, s = (2.2 + rnd() * 3.6) * big;
+    spawn(x, y, { vx: dx / l * s, vy: dy / l * s - 1.2, max: (45 + rnd() * 55) * (big > 1 ? 1.5 : 1), size: (.8 + rnd() * 1.9) * (big > 1 ? 1.5 : 1), pal: hex });
+  }
+}
+const WORDS = []; // где на экране слова (обновляется при рисовании текста)
+const env = (arr, t) => arr[Math.min(arr.length - 1, Math.max(0, Math.round(t * 30)))] || 0;
+const musicAt = t => ease(t / 1.5) * (1 - ease((t - (S.dur - 2)) / 2)); // на сайте «играет» = 1, плавно в начале и в конце
+let SIM = { imp: 0 }, dir = 1;
+function step(t, r, m) { // один кадр tick() сайта; t — секунды
+  const ms = t * 1000, music = musicAt(t), mid = env(S.mid, t);
+  if (t >= S.intro.crack && t - 1 / 60 < S.intro.crack) emit({ x: W / 2 - 150, y: H / 2 - 210, w: 300, h: 300 }, AURA, 60);
+  while (beatI < S.beats.length && S.beats[beatI][0] <= t) {
+    const power = .4 + S.beats[beatI++][1] * .6;
+    impulse = power; dir = -dir;                                         // Embers.kick; качание — то влево, то вправо
+    emit(m < .5 ? r : { x: W / 2 - 520, y: 870, w: 1040, h: 70 }, AURA, Math.round(24 * power)); // из рамки картинки или из строки
+  }
+  const voc = env(S.voc, t), lvl = env(S.level, t);
+  const tint = music > .3, target = 50 * (1 + music * .8);
+  const amb = parts.reduce((n, p) => n + p.ambient, 0);
+  if (amb < target && rnd() < .5) spawn(rnd() * SW, SH + 10, { ambient: true, pal: tint && rnd() < .65 ? AURA : 'ember' });
+  const imp = impulse * music; impulse *= .9;
+  const sway = mid * music * .05, lift = 1;
+  parts = parts.filter(p => (p.life += 1) < p.max && p.y >= -20);
+  for (const p of parts) {
+    p.vx += Math.sin(ms / 700 + p.seed) * (.012 + sway);
+    if (!p.ambient) { p.vx *= .965; p.vy = p.vy * .965 - .02; } else p.vy -= .002;
+    const zz = p.z * (p.ambient ? lift : 1); p.x += p.vx * p.z; p.y += p.vy * zz;
+    if (imp > .02 && p.ambient) { p.y -= imp * 6; p.x += (p.x - SW / 2) / SW * imp * 4 + dir * imp * 2.2; } // подскок и качание на долю
+  }
+  SIM = { imp, music, voc };
+}
+function drawSparks(t, imp, a) {
+  const ms = t * 1000, music = SIM.music || 0, im = SIM.imp || 0;
+  X.save(); X.scale(K, K); X.globalCompositeOperation = 'lighter';
+  if (music > .01) {
+    if (!glow) { const cy = SH + SW * .1, g = X.createRadialGradient(SW / 2, cy, 0, SW / 2, cy, cy - SH * .3); g.addColorStop(0, AURA); g.addColorStop(.45, AURA + '55'); g.addColorStop(1, AURA + '00'); glow = g; }
+    X.globalAlpha = a * music * (.06 + im * .3); X.fillStyle = glow; X.fillRect(0, SH * .3, SW, SH * .7);
+  }
+  const bright = 1 + im * 1.8;
+  for (const p of parts) {
+    const k = p.life / p.max, al = Math.min(1, (k < .1 ? k * 10 : 1 - (k - .1) / .9) * (.6 + Math.sin(ms / 60 + p.seed) * .4) * bright) * 1, rr = p.size * 4 * (1 + im * .35); // на долю искра вспыхивает и чуть растёт
+    X.globalAlpha = al * a; X.drawImage(p.img, p.x - rr, p.y - rr, rr * 2, rr * 2);
+  }
+  X.restore();
+}
+
+/* ---------- текст ---------- */
+const LINES = S.lines; // [{words:[{w,a,b}], a, b}]
+function lineAt(t) { let i = -1; LINES.forEach((l, k) => { if (t >= l.a - .35) i = k; }); return i; }
+function wrap(words, max) {
+  const rows = [[]]; let w = 0; const sp = X.measureText(' ').width;
+  for (const o of words) { const ww = X.measureText(o.w).width; if (w + ww > max && rows[rows.length - 1].length) { rows.push([]); w = 0; } rows[rows.length - 1].push({ ...o, ww }); w += ww + sp; }
+  return rows;
+}
+function karaoke(t, ln, x0, cy, max, size, align, alpha) {
+  X.font = `600 ${size}px "Cormorant Garamond"`; X.textBaseline = 'alphabetic';
+  const rows = wrap(ln.words, max), lh = size * 1.14, sp = X.measureText(' ').width;
+  rows.forEach((row, ri) => {
+    const rw = row.reduce((s, o) => s + o.ww, 0) + sp * (row.length - 1); let xx = align === 'center' ? x0 - rw / 2 : x0;
+    const y = cy + (ri - (rows.length - 1) / 2) * lh + size * .33;
+    for (const o of row) {
+      const on = cl((t - o.a) / .12), hot = t >= o.a - .02 && t < o.b + .15;
+      X.save(); X.globalAlpha = alpha * (.38 + .62 * on);
+      if (on > 0) { X.shadowColor = `rgba(${AR},${hot ? .95 : .55})`; X.shadowBlur = hot ? 30 : 16; } else { X.shadowColor = 'rgba(0,0,0,.9)'; X.shadowBlur = 14; }
+      X.fillStyle = on > 0 ? '#fff6ee' : '#d9cbbf'; X.fillText(o.w, xx, y);
+      X.restore(); xx += o.ww + sp;
+    }
+  });
+  return rows.length * lh;
+}
+function plain(s, x0, y, size, alpha, align) {
+  X.save(); X.globalAlpha = alpha; X.font = `italic 500 ${size}px "Cormorant Garamond"`; X.textAlign = align; X.fillStyle = '#cdbfb2'; X.shadowColor = 'rgba(0,0,0,.9)'; X.shadowBlur = 12; X.fillText(s, x0, y); X.restore();
+}
+const lineText = l => l.words.map(o => o.w).join(' ');
+// текст как в Яндекс Музыке: строки столбиком, спетая уезжает вверх, следующая встаёт на её место
+const LAY = {};
+function layout(key, size, max) {
+  if (LAY[key]) return LAY[key];
+  X.font = `600 ${size}px "Cormorant Garamond"`;
+  const lh = size * 1.14, gap = size * .62; let y = 0;
+  const C = LINES.map(l => { const h = wrap(l.words, max).length * lh; const c = y + h / 2; y += h + gap; return c; });
+  return (LAY[key] = C);
+}
+function column(t, idx, k, C, x0, cy, max, size, align, alpha, fade) {
+  const off = idx <= 0 ? C[0] : lerp(C[idx - 1], C[idx], k);
+  for (let i = Math.max(0, idx - 3); i < Math.min(LINES.length, idx + 4); i++) {
+    const d = i - (idx - 1 + (idx <= 0 ? 1 : k)), a = fade(d);
+    if (a <= .01) continue;
+    karaoke(t, LINES[i], x0, cy + C[i] - off, max, size, align, alpha * a);
+  }
+}
+function lyrics(t, m) {
+  WORDS.length = 0;
+  let idx = lineAt(t); if (idx < 0) idx = 0;
+  const ln = LINES[idx], next = LINES[idx + 1];
+  const k = ease((t - (ln.a - .35)) / .5);
+  const endT = next && next.a - ln.b < 3 ? 1e9 : ln.b + 1.5;           // длинный проигрыш — столбик гаснет
+  const start = LINES.slice(0, idx + 1).reverse().find((l, j, arr) => !arr[j + 1] || l.a - arr[j + 1].b >= 3); // первая строка куплета
+  const vis = ease((t - (start.a - .9)) / .6) * (1 - ease((t - endT) / .5));
+  if (vis <= 0) return;
+  if (m < .62) {
+    const C = layout('A', 60, 900);
+    column(t, idx, k, C, 860, 520, 900, 60, 'left', vis * cl(1 - m * 1.6), d => d < 0 ? cl(1 + d * .6) * .32 : d < 1 ? lerp(1, .36, d) : cl(1 - (d - 1) * .45) * .36);
+  }
+  if (m > .4) {
+    const a = vis * cl((m - .4) / .6);
+    const g = X.createLinearGradient(0, H * .55, 0, H); g.addColorStop(0, 'rgba(7,6,10,0)'); g.addColorStop(1, 'rgba(7,6,10,.85)');
+    X.save(); X.globalAlpha = a; X.fillStyle = g; X.fillRect(0, H * .55, W, H * .45); X.restore();
+    X.save(); X.beginPath(); X.rect(0, 760, W, 320); X.clip();
+    const C = layout('B', 64, 1500);
+    column(t, idx, k, C, W / 2, 900, 1500, 64, 'center', a, d => d < 0 ? cl(1 + d * 1.2) * .3 : d < 1 ? lerp(1, .34, d) : cl(1 - (d - 1) * 1.5) * .34);
+    X.restore();
+  }
+}
+
+/* ---------- печать, логотип, начало и конец ---------- */
+function seal(cx, cy, size, split, a) {
+  const img = IMG.seal;
+  X.save(); X.globalAlpha = a;
+  { const g = X.createRadialGradient(cx, cy, size * .2, cx, cy, size); g.addColorStop(0, `rgba(${AR},${.35 * (1 - split)})`); g.addColorStop(1, `rgba(${AR},0)`); X.fillStyle = g; X.fillRect(cx - size, cy - size, size * 2, size * 2); }
+  for (const side of [-1, 1]) {
+    X.save(); X.translate(cx + side * split * 260, cy + split * 60); X.rotate(side * split * .45);
+    X.beginPath(); side < 0 ? X.rect(-size / 2, -size / 2, size / 2 + 1, size) : X.rect(0, -size / 2, size / 2, size); X.clip(); X.beginPath(); X.arc(0, 0, size * .4, 0, 7); X.clip();
+    X.globalAlpha = a * (1 - split); X.drawImage(img, -size / 2, -size / 2, size, size); X.restore();
+  }
+  X.restore();
+}
+function title(lines, a, y) {
+  X.save(); X.textAlign = 'center';
+  X.globalAlpha = a; X.font = '500 28px "Cormorant Unicase"'; X.letterSpacing = '9px'; X.fillStyle = '#d6a35c'; X.shadowColor = 'rgba(0,0,0,.9)'; X.shadowBlur = 14; X.fillText(lines[0], W / 2, y);
+  X.font = '500 124px "Cormorant Unicase"'; X.letterSpacing = '4px'; X.fillStyle = '#f2e7dc';
+  for (const [b, al] of [[60, .45], [20, .7]]) { X.shadowColor = `rgba(${AR},${al})`; X.shadowBlur = b; X.fillText(lines[1], W / 2, y + 128); }
+  X.restore();
+}
+function logo(a) {
+  if (a <= 0) return;
+  X.save(); X.globalAlpha = a * .6; X.textAlign = 'right'; X.font = '500 36px "Cormorant Unicase"'; X.letterSpacing = '3px'; X.shadowColor = 'rgba(0,0,0,.9)'; X.shadowBlur = 12;
+  X.fillStyle = '#ece3d6'; const w = X.measureText(' ХАОСА').width; X.fillText('ОСКОЛКИ', W - 60 - w, 78); X.fillStyle = AURA; X.fillText(' ХАОСА', W - 60, 78); X.restore();
+}
+
+let lastT = -1;
+window.render = t => {
+  if (t < lastT) { parts = []; impulse = 0; simT = -1 / 60; beatI = 0; seed = 7; SIM = { imp: 0 }; }
+  lastT = t;
+  const m = modeAt(t), r = rectAt(m);
+  let imp = 0; while (simT + 1 / 60 <= t) { simT += 1 / 60; step(simT, r, m); }
+  X.fillStyle = '#07060a'; X.fillRect(0, 0, W, H);
+  const i = sceneAt(t), s = S.scenes[i], prev = S.scenes[i - 1];
+  const intro = S.intro, outro = S.outro;
+  const sceneA = 1 - ease((intro.reveal - t) / 1.2) * (t < intro.reveal ? 1 : 0); // картинки проявляются после печати
+  const endA = 1 - ease((t - outro.t0) / 1.4);
+  if (s) {
+    const next = S.scenes[i + 1], xf = prev && t < s.t0 + .5 ? ease((t - s.t0) / .5) : 1, base = sceneA * endA;
+    // какие картинки в слое вида mode: свои (со сменой наплывом) или соседняя сцена, пока идёт смена вида
+    const layer = mode => s.mode === mode ? (prev && prev.mode === mode && xf < 1 ? [[prev, 1], [s, xf]] : [[s, 1]])
+      : prev && prev.mode === mode && t < s.t0 + .6 ? [[prev, 1]] : next && next.mode === mode && t > next.t0 - .6 ? [[next, 1]] : [];
+    const aA = (1 - m) * base, aB = m * base;
+    if (aA > .003) {
+      const L = layer('A');
+      X.save(); X.globalAlpha = aA; for (const [sc, k] of L) { X.globalAlpha = aA * k; X.drawImage(BLUR[sc.img], 0, 0, W, H); } X.restore();
+      X.save(); X.globalAlpha = aA; X.shadowColor = `rgba(${AR},.4)`; X.shadowBlur = 70; X.fillStyle = '#07060a'; X.fillRect(PAGE.x - 14, PAGE.y - 14, PAGE.w + 28, PAGE.h + 28); X.restore();
+      for (const [sc, k] of L) drawScene(t, sc, aA * k, PAGE, 0);
+      X.save(); X.globalAlpha = aA; X.strokeStyle = 'rgba(214,163,92,.55)'; X.lineWidth = 1.5; X.strokeRect(PAGE.x - 14.5, PAGE.y - 14.5, PAGE.w + 29, PAGE.h + 29); X.strokeStyle = 'rgba(214,163,92,.3)'; X.strokeRect(PAGE.x - .5, PAGE.y - .5, PAGE.w + 1, PAGE.h + 1); X.restore();
+    }
+    if (aB > .003) {
+      for (const [sc, k] of layer('B')) drawScene(t, sc, aB * k, FULL, 1);
+      const v = X.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * 1.05); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, `rgba(0,0,0,${.75 * aB})`); X.fillStyle = v; X.fillRect(0, 0, W, H);
+    }
+  }
+  drawSparks(t, imp, 1);
+  // начало: печать трескается → название главы
+  if (t < intro.titleOut + 1) {
+    const sa = ease(t / 1.0), split = out3((t - intro.crack) / 1.1);
+    if (t < intro.crack + 1.1) seal(W / 2, H / 2 - 60, 300, split, sa);
+    const ta = ease((t - intro.crack - .45) / .9) * (1 - ease((t - intro.titleOut) / 1.0));
+    title(S.title, ta, H / 2 - 40);
+  }
+  lyrics(t, m);
+  logo(ease((t - intro.reveal) / 1.5) * endA);
+  // конец: печать собирается, логотип, следующая глава
+  if (t > outro.t0) {
+    const u = t - outro.t0;
+    X.save(); X.globalAlpha = ease(u / 1.2) * .85; X.fillStyle = '#07060a'; X.fillRect(0, 0, W, H); X.restore();
+    drawSparks(t, imp, ease(u / 1.2) * .8);
+    seal(W / 2, 330, 240, 1 - out3((u - .4) / 1.4), ease((u - .4) / .8));
+    X.save(); X.textAlign = 'center'; const k1 = ease((u - 1.4) / .8), k2 = ease((u - 2.2) / .8);
+    X.globalAlpha = k1; X.font = '600 110px "Cormorant Unicase"'; X.letterSpacing = '6px'; X.fillStyle = '#f2e7dc'; X.shadowColor = 'rgba(0,0,0,.9)'; X.shadowBlur = 20;
+    const w1 = X.measureText('ОСКОЛКИ ').width, w2 = X.measureText('ХАОСА').width, x0 = W / 2 - (w1 + w2) / 2;
+    X.textAlign = 'left'; X.fillText('ОСКОЛКИ ', x0, 600); for (const [b, al] of [[60, .5], [20, .85]]) { X.shadowColor = `rgba(${AR},${al})`; X.shadowBlur = b; X.fillStyle = AURA; X.fillText('ХАОСА', x0 + w1, 600); }
+    X.textAlign = 'center'; X.shadowBlur = 12; X.shadowColor = 'rgba(0,0,0,.9)';
+    X.globalAlpha = k2; X.font = '500 30px "Cormorant Unicase"'; X.letterSpacing = '8px'; X.fillStyle = '#d6a35c'; X.fillText(S.next, W / 2, 700);
+    X.globalAlpha = k2 * .8; X.font = '400 26px Spectral'; X.letterSpacing = '4px'; X.fillStyle = '#cdbfb2'; X.fillText('VK МУЗЫКА · ЯНДЕКС МУЗЫКА · OSKOLKIHAOSA.RU', W / 2, 770);
+    X.restore();
+  }
+  // в самом конце — в чёрное
+  const fo = ease((t - (S.dur - 1.0)) / 1.0); if (fo > 0) { X.save(); X.globalAlpha = fo; X.fillStyle = '#000'; X.fillRect(0, 0, W, H); X.restore(); }
+};
+window.ready = init();
+</script></body></html>

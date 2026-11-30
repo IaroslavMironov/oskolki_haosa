@@ -6,11 +6,13 @@
 #   Тик так 1:  MIXAUTO='19-75:-2.5,125-160:-1.5' mix.py out.wav 0.9 -10.6 <папка> '4-20:-2:0,115-124:-5:-2,231-244:-5:-3'
 #
 # Барабанам — удар (атака громче хвоста), голосу — место по центру, гитары шире; сжимаем мягко, чтобы припев оставался громче
-# куплета; лимитер на 4× частоте, запас после него (Limiter JUCE всегда выводит пик в 0 дБ).
+# куплета; свой предел громкости на 4× частоте (limit). Limiter из pedalboard не брать: это компрессор 4:1 с атакой 2 мс
+# от −14 дБ, на громкости хрипит голос (Владислав, «Тик так 1», 28.11).
 # MIXAUTO='a-b:dB,...' — весь микс тише на участках (куплеты, если припев громче куплета меньше чем на ~5 дБ).
 # 27.11 не понравилось, не предлагать: стемы Suno, подгонка тона под чужие треки, Apollo/RoFormer/«новый верх» ради чистоты.
 import os, sys, subprocess, re, numpy as np, torch, torchaudio.functional as TF
-from pedalboard import Pedalboard, HighpassFilter, LowShelfFilter, PeakFilter, HighShelfFilter, Compressor, Gain, Limiter
+from pedalboard import Pedalboard, HighpassFilter, LowShelfFilter, PeakFilter, HighShelfFilter, Compressor, Gain
+from scipy.ndimage import minimum_filter1d, uniform_filter1d
 from pedalboard.io import AudioFile
 
 out, punch, target, D = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), sys.argv[4].rstrip('/') + '/'
@@ -57,10 +59,14 @@ def measure(a):
     with AudioFile(out, 'w', sr, a.shape[0], bit_depth=24) as f: f.write(a)
     r = subprocess.run(['ffmpeg', '-hide_banner', '-nostats', '-i', out, '-af', 'ebur128=peak=true', '-f', 'null', '-'], capture_output=True, text=True).stderr
     return float(re.findall(r'I:\s+(-?[\d.]+) LUFS', r)[-1]), float(re.findall(r'Peak:\s+(-?[\d.]+) dBFS', r)[-1])
+def limit(x, s, ceil_db=-1.2, R=.03):  # пик не выше ceil_db: усиление меняется плавно (R) и заранее, без искажения формы волны
+    raw = np.minimum(1, 10 ** (ceil_db / 20) / (np.abs(x).max(axis=0) + 1e-9))
+    w = int(R * s)
+    return (x * uniform_filter1d(minimum_filter1d(raw, 2 * w + 1), w)).astype(np.float32)  # min по ±w → среднее ≤ raw
 g = 0.0
 for _ in range(6):
     up = TF.resample(torch.from_numpy(mix), sr, sr * 4).numpy()
-    up = Pedalboard([Gain(g), Limiter(-1.0, 100), Gain(-2.2)])(up, sr * 4)
+    up = limit(up * 10 ** (g / 20), sr * 4)
     z = TF.resample(torch.from_numpy(up), sr * 4, sr).numpy()
     I, tp = measure(z); print(f'gain {g:+.1f} → I {I} LUFS, true peak {tp}')
     if abs(I - target) < .2: break
