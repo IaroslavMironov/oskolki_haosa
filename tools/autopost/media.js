@@ -71,7 +71,8 @@ export async function check(rules, post, caption) {
     const i = await probe(f).catch((e) => ({ error: e.message }));
     if (i.error) { out.push(i.error); continue; }
     if (i.missing) { out.push(`нет файла ${f}`); continue; }
-    if (rules.maxMB && i.mb > rules.maxMB) out.push(`${path.basename(f)}: ${i.mb} МБ, предел ${rules.maxMB}`);
+    // bigToManual: тяжелее предела площадка не примет от бота — это не ошибка, публикация уйдёт пакетом человеку
+    if (rules.maxMB && i.mb > rules.maxMB && !rules.bigToManual) out.push(`${path.basename(f)}: ${i.mb} МБ, предел ${rules.maxMB}`);
     if (i.video && i.duration) {
       if (rules.maxSec && i.duration > rules.maxSec) out.push(`${path.basename(f)}: ${i.duration} с, предел ${rules.maxSec} с`);
       if (rules.minSec && i.duration < rules.minSec) out.push(`${path.basename(f)}: ${i.duration} с, нужно от ${rules.minSec} с`);

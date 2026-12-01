@@ -75,12 +75,23 @@ export async function packageDone(targetId) {
   }
 }
 
+/* Бот отправляет файлы до 50 МБ (как в правилах Telegram); тяжелее — ссылкой: из публичной папки (имя — хэш, не угадать; как для Instagram), нет папки — из кабинета (по входу). */
+const BOT_MB = 50;
+async function linkFor(f) {
+  try { return await (await import('./pubmedia.js')).publicUrl(f); } catch {
+    const { REPO } = await import('./media.js');
+    return `${(process.env.PUBLIC_URL || '').replace(/\/$/, '')}/media?p=${encodeURIComponent(path.relative(REPO, f))}`;
+  }
+}
+
 export async function sendPackage({ where, when, title, files = [], caption = '', comment = '', targetId = null }) {
   const kb = targetId ? { inline_keyboard: [[{ text: '✓ Выложил', callback_data: `mark:${targetId}`, style: 'success' }]] } : null;
   const tag = `<b>${esc(where)}</b>`, head = `━━━━━━━━━━━━━━━━\n${tag} · ${esc(when)}\n${esc(title)}`;
   const texts = [caption && ['📝 подпись', caption], comment && ['💬 комментарий', comment]].filter(Boolean);
   const html = { parse_mode: 'HTML', link_preview_options: { is_disabled: true } };
-  const oneVideo = files.length === 1 && isVideo(files[0]);
+  const big = new Map();
+  for (const f of files) { const i = await probe(f).catch(() => ({})); if (i.mb > BOT_MB) big.set(f, { mb: i.mb, url: await linkFor(f) }); }
+  const oneVideo = files.length === 1 && isVideo(files[0]) && !big.size;
   const btn = (isLast) => (kb && isLast ? { reply_markup: kb } : {});
   const sent = []; // сообщения с кнопкой
   for (const c of chatsAll()) {
@@ -90,6 +101,7 @@ export async function sendPackage({ where, when, title, files = [], caption = ''
       for (const [i, f] of files.entries()) {
         const extra = { ...(oneVideo ? { caption: head, parse_mode: 'HTML' } : {}), ...(kb && !texts.length && i === files.length - 1 ? { reply_markup: JSON.stringify(kb) } : {}) };
         // без размеров и длительности Telegram показывает вертикальный ролик криво (квадратом/сплющенным)
+        if (big.has(f)) { const b = big.get(f); m = await tg('sendMessage', { chat_id: c, text: `${tag} · 📎 ${esc(path.basename(f))} — ${b.mb} МБ, больше, чем пропускает бот. Скачать полный файл:\n${esc(b.url)}`, ...html, ...(extra.reply_markup ? { reply_markup: JSON.parse(extra.reply_markup) } : {}) }); continue; }
         if (isVideo(f)) { const v = await probe(f); m = await tgFile('sendVideo', { chat_id: c, supports_streaming: true, width: v.width, height: v.height, duration: v.duration ? Math.round(v.duration) : null, ...extra }, 'video', f); }
         else m = await tgFile('sendDocument', { chat_id: c, ...extra }, 'document', f);
       }

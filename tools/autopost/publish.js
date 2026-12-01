@@ -1,6 +1,6 @@
 import { db, all, get, move, log, now, parsePost, run } from './db.js';
 import { account, setAccountStatus, setting } from './secrets.js';
-import { abs, check } from './media.js';
+import { abs, check, probe } from './media.js';
 import { PLATFORMS } from './platforms/index.js';
 import { notify, sendPackage } from './notify.js';
 import { publicTarget } from './pubmedia.js';
@@ -35,9 +35,10 @@ export const captionOf = (t, post) => (t.caption ?? post.caption ?? '').trim();
  * Закреплять комментарий Владислав и так закрепляет сам — задачей это не считаем (20.11, без лишнего шума).
  * Хранятся у публикации (targets.tasks), отмечаются галочкой в кабинете; незакрытые — в «Требует внимания».
  */
-export function tasksFor(t, post, { pending = false } = {}) {
+export function tasksFor(t, post, { pending = false, cover = false } = {}) {
   const f = fmt(t), out = [];
-  if (pending) out.push({ key: 'publish', title: `Опубликовать черновик в ${PLATFORMS[t.platform].title}, вставив подпись`, copy: captionOf(t, post) || null, done: false });
+  if (cover) out.push({ key: 'publish', title: `Ролик скрыт в ${PLATFORMS[t.platform].title}, пока не встанет обложка — Глашатай повторяет сам. Можно и вручную: Studio → обложка → «Открытый доступ» → «✓ Выложил»`, copy: null, done: false });
+  else if (pending) out.push({ key: 'publish', title: `Опубликовать черновик в ${PLATFORMS[t.platform].title}, вставив подпись`, copy: captionOf(t, post) || null, done: false });
   if (post.comment?.trim() && f?.comment) {
     out.push({ key: 'comment', title: 'Оставить первый комментарий', copy: post.comment.trim(), done: false });
   }
@@ -81,6 +82,13 @@ async function publishOne(t) {
     notify(`⏰ Пропущено время: «${post.title}» в ${PLATFORMS[t.platform].title} — назначьте новое в кабинете`);
     return;
   }
+  // Файл тяжелее, чем площадка берёт от бота (Telegram — 50 МБ): выкладывает человек — пакет со ссылкой придёт в remindManual этого же прохода.
+  const f = fmt(t);
+  if (t.mode === 'auto' && f?.rules.bigToManual && (await Promise.all(post.media.map((m) => probe(m).catch(() => ({}))))).some((i) => i.mb > f.rules.maxMB)) {
+    run("update targets set mode='manual', reminded_at=null where id=?", t.id);
+    log(`${PLATFORMS[t.platform].title}: файл больше ${f.rules.maxMB} МБ — бот площадки его не возьмёт, пакет со ссылкой — вам в Telegram`, { ...ctx, level: 'warn' });
+    return;
+  }
   if (t.mode === 'manual') return; // ручные — в remindManual: пакет в бота
   // Повтор после «точно не отправилось» — с паузой 1, 4, 16 минут.
   if (t.attempts > 0 && Date.now() - Date.parse(t.updated_at) < 4 ** (t.attempts - 1) * 60_000) return;
@@ -101,17 +109,14 @@ async function publishOne(t) {
     const r = await publish({
       target: t, post, format: t.format, caption: captionOf(t, post), title: t.title || post.title,
       files: post.media.map(abs), account: acc, progress,
+      uploaded: ({ id, url }) => run('update targets set remote_id=?, url=? where id=?', id ?? null, url ?? null, t.id),
       cover: { sec: post.cover_sec ?? null, image: post.cover_image ? abs(post.cover_image) : null },
     });
     // Задачи после публикации; первый комментарий на YouTube и в Instagram Глашатай пробует оставить сам.
-    const tasks = tasksFor(t, post, { pending: r.pending });
-    const c = tasks.find((x) => x.key === 'comment');
-    if (c && !r.pending && fmt(t).comment === 'auto' && p.comment) {
-      try { await p.comment({ account: acc, id: r.id, text: c.copy }); Object.assign(c, { done: true, title: 'Комментарий оставлен Глашатаем', auto: true }); }
-      catch (e) { c.note = e.message; log(`${p.title}: комментарий не оставлен: ${e.message}`, { ...ctx, level: 'warn' }); }
-    }
+    const tasks = tasksFor(t, post, { pending: r.pending, cover: r.coverPending });
+    if (!r.pending) await autoComment(t, p, acc, r.id, tasks, ctx);
     // Полуавтомат (черновик TikTok): файл на площадке, но публикует человек — «ждёт вас», пока не отметит «вышло».
-    if (r.pending) move(t.id, ['publishing'], 'due', { remote_id: r.id ?? null, progress: null, error: null, tasks: JSON.stringify(tasks) });
+    if (r.pending) move(t.id, ['publishing'], 'due', { url: r.url ?? null, remote_id: r.id ?? null, progress: null, error: null, tasks: JSON.stringify(tasks), reminded_at: r.permanent ? now() : null });
     else move(t.id, ['publishing'], 'published', { url: r.url ?? null, remote_id: r.id ?? null, published_at: now(), progress: null, tasks: JSON.stringify(tasks) });
     log(`${p.title}: ${r.pending ? 'загружено, ждёт вашей публикации' : 'опубликовано'} ${r.url || ''}${r.note ? ` — ${r.note}` : ''}`, ctx);
     // Черновик TikTok человек дописывает в приложении — подпись приходит в Telegram, чтобы скопировать с телефона.
@@ -133,6 +138,52 @@ async function publishOne(t) {
   }
 }
 
+async function autoComment(t, p, acc, id, tasks, ctx) {
+  const c = tasks.find((x) => x.key === 'comment');
+  if (!c || c.done || fmt(t).comment !== 'auto' || !p.comment) return;
+  try { await p.comment({ account: acc, id, text: c.copy }); Object.assign(c, { done: true, title: 'Комментарий оставлен Глашатаем', auto: true }); }
+  catch (e) { c.note = e.message; log(`${p.title}: комментарий не оставлен: ${e.message}`, { ...ctx, level: 'warn' }); }
+}
+
+/*
+ * Ролик загружен скрытым и ждёт обложку (YouTube): раз в 10 минут пробуем снова (p.finish ставит обложку и открывает ролик).
+ * Человек может открыть ролик сам и нажать «✓ Выложил» — тогда публикация уже не «due» и сюда не попадёт.
+ */
+const FINISH_EVERY = 10 * 60_000, FINISH_HOURS = 12;
+async function finishPending() {
+  // reminded_at у авто-публикации = «сдались, человеку сказано» — больше не повторяем
+  const rows = all("select * from targets where status='due' and mode='auto' and remote_id is not null and reminded_at is null and updated_at < ?", new Date(Date.now() - FINISH_EVERY).toISOString());
+  for (const r0 of rows) {
+    const p = PLATFORMS[r0.platform], acc = account(r0.platform);
+    if (!p.finish || DRY() || acc?.status !== 'connected') continue;
+    const t = get("select * from targets where id=? and status='due'", r0.id); // человек мог уже отметить «✓ Выложил»
+    if (!t) continue;
+    const post = parsePost(get('select * from posts where id=?', t.post_id)), ctx = { targetId: t.id, postId: post.id };
+    try {
+      const r = await p.finish({ account: acc, target: t, files: post.media.map(abs), cover: { sec: post.cover_sec ?? null, image: post.cover_image ? abs(post.cover_image) : null } });
+      if (!move(t.id, ['due'], 'published', { url: r.url ?? t.url, published_at: now(), progress: null, error: null })) continue;
+      // комментарий — только после того, как публикация стала нашей «вышло»: иначе гонка с ручной отметкой даст два
+      await commentAfter(t.id).catch((e) => log(`${p.title}: комментарий не оставлен: ${e.message}`, { ...ctx, level: 'warn' }));
+      log(`${p.title}: обложка встала, ролик открыт ${r.url || ''}`, ctx);
+      await notify(`✅ ${p.title}: «${post.title}» — обложка встала, ролик открыт ${r.url || ''}`);
+    } catch (e) {
+      const giveUp = e.permanent || Date.now() - Date.parse(t.planned_at) > FINISH_HOURS * 3600_000;
+      run("update targets set updated_at=?, error=?, progress=null, reminded_at=? where id=? and status='due'", now(), String(e.message).slice(0, 300), giveUp ? now() : null, t.id);
+      log(`${p.title}: ролик пока скрыт — ${e.message}${giveUp ? ' — больше не повторяю' : ''}`, { ...ctx, level: 'warn' });
+      if (giveUp) await notify(`⚠️ ${p.title}: «${post.title}» так и не открылся — ${e.message}. Поставьте обложку в Studio, откройте ролик и нажмите «✓ Выложил» ${t.url || ''}`);
+    }
+  }
+}
+
+/** Задача «опубликовать» закрыта, первый комментарий — Глашатай пробует оставить сам (после открытия скрытого ролика или ручной отметки). */
+export async function commentAfter(id) {
+  const t = get('select * from targets where id=?', id), p = PLATFORMS[t.platform];
+  const post = parsePost(get('select * from posts where id=?', t.post_id));
+  const tasks = (t.tasks ? JSON.parse(t.tasks) : tasksFor(t, post)).map((x) => (x.key === 'publish' ? { ...x, done: true } : x));
+  await autoComment(t, p, DRY() ? null : account(t.platform), t.remote_id, tasks, { targetId: t.id, postId: post.id });
+  run('update targets set tasks=? where id=?', JSON.stringify(tasks), id);
+}
+
 let busy = false;
 /** Всё, чему подошло время. Раз в 20 секунд из server.js, по одному: загрузки тяжёлые. */
 export async function publishDue() {
@@ -142,6 +193,7 @@ export async function publishDue() {
     const due = all("select * from targets where status='scheduled' and planned_at <= ? order by planned_at, id limit 20", now());
     for (const t of due) await publishOne(t);
     await remindManual();
+    await finishPending();
     return due.length;
   } finally { busy = false; }
 }

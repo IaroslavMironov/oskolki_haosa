@@ -351,6 +351,42 @@ test('ручные (VK, TikTok): в срок — пакет в бота один
   assert.equal(T(later).reminded_at, null, 'будущее не трогаем');
 });
 
+test('Telegram: файл тяжелее 50 МБ — не ошибка, а пакет в бот со ссылкой на полный файл; лёгкий уходит как был', async () => {
+  const { remindManual } = await import('./publish.js');
+  const { saveSetting } = await import('./secrets.js');
+  const { truncateSync, copyFileSync } = await import('node:fs');
+  const heavy = path.join(process.env.AUTOPOST_DATA, 'media', 'heavy.mp4');
+  copyFileSync(clip, heavy); truncateSync(heavy, 60 * 1048576); // 60 МБ (дописаны нули) — ffprobe по-прежнему видит ролик
+  saveAccount('telegram', { title: 'канал', secret: { token: '1:x', chat: '-100', username: 'oskolki' } });
+  saveSetting('TG_BOT_TOKEN', '1:x'); saveSetting('TG_CHAT_ID', '777');
+  saveSetting('MEDIA_PUBLIC_URL', ''); saveSetting('MEDIA_SCP_TARGET', ''); process.env.PUBLIC_URL = 'https://кабинет.test';
+  const pid = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('тяжёлый','video','подпись к премьере',?,?)", JSON.stringify([rel(heavy)]), now()).lastInsertRowid);
+  const id = Number(run("insert into targets (post_id, platform, format, planned_at, status) values (?, 'telegram', 'post', ?, 'scheduled')", pid, now()).lastInsertRowid);
+  assert.deepEqual(await problems(T(id)), [], 'тяжёлый файл не мешает утвердить и поставить в очередь');
+  const calls = [], real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push([String(url).split('/').pop(), init.body instanceof FormData ? 'FILE' : JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, result: { message_id: 5 } })); };
+  try {
+    await publishDue(); await remindManual();
+    assert.equal(T(id).mode, 'manual'); assert.equal(T(id).status, 'due');
+    assert.ok(!calls.some(([m]) => /sendVideo|sendDocument/.test(m)), 'файл ботом не отправляли');
+    const texts = calls.filter(([m]) => m === 'sendMessage').map(([, b]) => b.text).join('\n');
+    assert.match(texts, /heavy\.mp4 — 60 МБ/); assert.match(texts, /https:\/\/кабинет\.test\/media\?p=/); assert.match(texts, /подпись к премьере/);
+    // лёгкий файл в Telegram — как раньше: публикация автоматом, файлом
+    calls.length = 0;
+    const lp = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('лёгкий','video','подпись',?,?)", JSON.stringify([rel(clip)]), now()).lastInsertRowid);
+    const light = Number(run("insert into targets (post_id, platform, format, planned_at, status) values (?, 'telegram', 'post', ?, 'scheduled')", lp, now()).lastInsertRowid);
+    await publishDue();
+    assert.equal(T(light).mode, 'auto'); assert.equal(T(light).status, 'published');
+    assert.ok(calls.some(([m, b]) => m === 'sendVideo' && b === 'FILE'), 'лёгкий ушёл файлом');
+    // пакет из лёгкого и тяжёлого: лёгкий — файлом, тяжёлый — ссылкой, кнопка «✓ Выложил» — под последним сообщением
+    calls.length = 0;
+    const { sendPackage } = await import('./notify.js');
+    await sendPackage({ where: 'VK', when: 'сейчас', title: 'альбом', files: [clip, heavy], targetId: light });
+    assert.deepEqual(calls.map(([m]) => m), ['sendMessage', 'sendVideo', 'sendMessage']);
+    assert.equal(calls.at(-1)[1].reply_markup.inline_keyboard[0][0].text, '✓ Выложил');
+  } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); delete process.env.PUBLIC_URL; }
+});
+
 test('кнопка «✓ Выложил»: пакет запоминает, где кнопка; отметка в кабинете меняет её в боте', async () => {
   const { sendPackage, packageDone } = await import('./notify.js');
   const { saveSetting } = await import('./secrets.js');
