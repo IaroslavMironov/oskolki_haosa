@@ -7,8 +7,10 @@ const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
 (async () => {
   const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com'));
-  await page.bringToFront();
-  { const cdp = await page.createCDPSession(); const { windowId } = await cdp.send('Browser.getWindowForTarget'); const w = await page.evaluate(() => innerWidth); if (w < 1400) { await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: 1512, height: 950 } }); } } // узкое окно → мобильная раскладка Grok
+  // Окно не выводим вперёд (Владислав 1.12: перекидывало с его окна): страница считает себя в фокусе,
+  // узкое окно → не трогаем окно, а подменяем ширину страницы (иначе мобильная раскладка Grok)
+  { const cdp = await page.createCDPSession(); await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    if (await page.evaluate(() => innerWidth) < 1400) await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1512, height: 950, deviceScaleFactor: 0, mobile: false }); }
   const paint = () => page.screenshot({ type: 'jpeg', quality: 10 }).catch(() => {});
   const lab = (l) => page.evaluate((l) => { const e = document.querySelector(`button[aria-label="${l}"]`); if (!e) throw new Error('нет ' + l); e.click(); }, l);
   const pick = async (l, v) => {

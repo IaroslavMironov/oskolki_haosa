@@ -363,8 +363,8 @@ test('Telegram: файл тяжелее 50 МБ — не ошибка, а пак
   const pid = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('тяжёлый','video','подпись к премьере',?,?)", JSON.stringify([rel(heavy)]), now()).lastInsertRowid);
   const id = Number(run("insert into targets (post_id, platform, format, planned_at, status) values (?, 'telegram', 'post', ?, 'scheduled')", pid, now()).lastInsertRowid);
   assert.deepEqual(await problems(T(id)), [], 'тяжёлый файл не мешает утвердить и поставить в очередь');
-  const calls = [], real = globalThis.fetch;
-  globalThis.fetch = async (url, init) => { calls.push([String(url).split('/').pop(), init.body instanceof FormData ? 'FILE' : JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, result: { message_id: 5 } })); };
+  const calls = [], forms = [], real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { calls.push([String(url).split('/').pop(), init.body instanceof FormData ? (forms.push(init.body), 'FILE') : JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, result: { message_id: 5 } })); };
   try {
     await publishDue(); await remindManual();
     assert.equal(T(id).mode, 'manual'); assert.equal(T(id).status, 'due');
@@ -372,12 +372,15 @@ test('Telegram: файл тяжелее 50 МБ — не ошибка, а пак
     const texts = calls.filter(([m]) => m === 'sendMessage').map(([, b]) => b.text).join('\n');
     assert.match(texts, /heavy\.mp4 — 60 МБ/); assert.match(texts, /https:\/\/кабинет\.test\/media\?p=/); assert.match(texts, /подпись к премьере/);
     // лёгкий файл в Telegram — как раньше: публикация автоматом, файлом
-    calls.length = 0;
+    calls.length = 0; forms.length = 0;
     const lp = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('лёгкий','video','подпись',?,?)", JSON.stringify([rel(clip)]), now()).lastInsertRowid);
     const light = Number(run("insert into targets (post_id, platform, format, planned_at, status) values (?, 'telegram', 'post', ?, 'scheduled')", lp, now()).lastInsertRowid);
     await publishDue();
     assert.equal(T(light).mode, 'auto'); assert.equal(T(light).status, 'published');
     assert.ok(calls.some(([m, b]) => m === 'sendVideo' && b === 'FILE'), 'лёгкий ушёл файлом');
+    // без размеров кадра Telegram показывает ролик квадратом и сплющенным (1.12 премьера «Бойни» в канале)
+    const fd = forms.find((x) => x.get('video'));
+    assert.ok(+fd.get('width') > 0 && +fd.get('height') > 0 && +fd.get('duration') > 0, 'размеры и длительность переданы');
     // пакет из лёгкого и тяжёлого: лёгкий — файлом, тяжёлый — ссылкой, кнопка «✓ Выложил» — под последним сообщением
     calls.length = 0;
     const { sendPackage } = await import('./notify.js');
@@ -385,6 +388,80 @@ test('Telegram: файл тяжелее 50 МБ — не ошибка, а пак
     assert.deepEqual(calls.map(([m]) => m), ['sendMessage', 'sendVideo', 'sendMessage']);
     assert.equal(calls.at(-1)[1].reply_markup.inline_keyboard[0][0].text, '✓ Выложил');
   } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); delete process.env.PUBLIC_URL; }
+});
+
+test('ролик, присланный боту ответом на пакет Telegram, уходит в канал по file_id; ответ не на тот пакет, чужой бот, повтор — не публикуют', async () => {
+  const { forwardedVideo } = await import('./server.js');
+  const { handleUpdate } = await import('./notify.js');
+  const { saveSetting } = await import('./secrets.js');
+  const { truncateSync, copyFileSync } = await import('node:fs');
+  const heavy = path.join(process.env.AUTOPOST_DATA, 'media', 'heavy2.mp4');
+  copyFileSync(clip, heavy); truncateSync(heavy, 60 * 1048576);
+  saveAccount('telegram', { title: 'канал', secret: { token: '1:x', chat: '-100', username: 'oskolki' } });
+  saveSetting('TG_BOT_TOKEN', '');
+  run("update targets set status='cancelled' where platform='telegram' and mode='manual' and status='due'"); // ждущие из прошлых тестов
+  const mk = (caption, msg) => {
+    const pid = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('премьера','video',?,?,?)", caption, JSON.stringify([rel(heavy)]), now()).lastInsertRowid);
+    return Number(run("insert into targets (post_id, platform, format, planned_at, mode, status, tg_msgs) values (?, 'telegram', 'post', ?, 'manual', 'due', ?)", pid, now(), JSON.stringify([['777', msg]])).lastInsertRowid);
+  };
+  const id = mk('Глава первая', 42);
+  const calls = [], real = globalThis.fetch;
+  let failText = false;
+  globalThis.fetch = async (url, init) => {
+    const m = String(url).split('/').pop(), b = JSON.parse(init.body); calls.push([m, b]);
+    if (failText && m === 'sendMessage') return new Response(JSON.stringify({ ok: false, description: 'Too Many Requests' }), { status: 429 });
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 900 } }));
+  };
+  try {
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'BIG', video: true, replyTo: null }), /Не понял/, 'без ответа на пакет — не выкладывает');
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'BIG', video: true, replyTo: 41 }), /Не понял/, 'ответ на другое сообщение — не выкладывает');
+    assert.equal(calls.length, 0);
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'BIG', video: true, replyTo: 42 }), /Выложено в канал: https:\/\/t\.me\/oskolki\/900/);
+    const [, b] = calls.find(([x]) => x === 'sendVideo');
+    assert.equal(b.video, 'BIG'); assert.equal(b.caption, 'Глава первая'); assert.equal(b.chat_id, '-100');
+    assert.equal(T(id).status, 'published'); assert.equal(T(id).url, 'https://t.me/oskolki/900');
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'BIG', video: true, replyTo: 42 }), /Не понял/, 'повтор не публикует');
+    assert.equal(calls.filter(([x]) => x === 'sendVideo').length, 1);
+    // длинная подпись: ролик ушёл, подпись следом не дошла — пост «вышел», а не «ждёт» (иначе повтор задублирует ролик)
+    const id2 = mk('я'.repeat(1500), 43); failText = true;
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'BIG2', video: true, replyTo: 43 }), /Подпись отдельным сообщением не дошла/);
+    assert.equal(T(id2).status, 'published');
+    // уведомления от другого бота — file_id чужой, не выкладываем
+    failText = false; const id3 = mk('третий', 44); saveSetting('TG_BOT_TOKEN', '2:y');
+    assert.match(await forwardedVideo({ chatId: '777', fileId: 'X', video: true, replyTo: 44 }), /другого бота/);
+    assert.equal(T(id3).status, 'due');
+    // видео от неподключённого человека — подсказка, а не публикация
+    const { onBotVideo } = await import('./notify.js'); onBotVideo(forwardedVideo);
+    const before = calls.length;
+    await handleUpdate({ message: { chat: { id: 555, type: 'private' }, video: { file_id: 'Z' }, reply_to_message: { message_id: 44 } } });
+    assert.ok(calls.slice(before).every(([m]) => m === 'sendMessage'), 'чужому — только текст');
+  } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); }
+});
+
+test('пакет не дошёл — бот пишет об этом с причиной; публичная папка чистится от файлов старше 30 дней', async () => {
+  const { sendPackage } = await import('./notify.js');
+  const { saveSetting } = await import('./secrets.js');
+  const { cleanPublic } = await import('./pubmedia.js');
+  const { writeFileSync, utimesSync, existsSync, mkdirSync } = await import('node:fs');
+  saveSetting('TG_BOT_TOKEN', '1:x'); saveSetting('TG_CHAT_ID', '777');
+  const calls = [], real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const m = String(url).split('/').pop();
+    if (m === 'sendVideo') return new Response(JSON.stringify({ ok: false, description: 'Request Entity Too Large' }), { status: 413 });
+    calls.push([m, init.body instanceof FormData ? 'FILE' : JSON.parse(init.body)]); return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+  };
+  try {
+    await sendPackage({ where: '🟦 VK · Пост', when: 'сейчас', title: 'премьера', files: [clip], caption: 'подпись' });
+    assert.ok(calls.some(([m, b]) => m === 'sendMessage' && /Пакет «премьера».*не дошёл.*Too Large/.test(b.text)), 'сообщение о недошедшем пакете');
+  } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); }
+  const dir = path.join(process.env.AUTOPOST_DATA, 'public'); mkdirSync(dir, { recursive: true });
+  saveSetting('MEDIA_PUBLIC_URL', 'https://x.test/m/'); saveSetting('MEDIA_SCP_TARGET', dir);
+  const old = path.join(dir, 'a'.repeat(24) + '.mp4'), fresh = path.join(dir, 'b'.repeat(24) + '.mp4'), foreign = path.join(dir, 'index.html');
+  for (const f of [old, fresh, foreign]) writeFileSync(f, 'x');
+  const t = (Date.now() - 31 * 864e5) / 1000; utimesSync(old, t, t); utimesSync(foreign, t, t);
+  assert.equal(cleanPublic(), 1);
+  assert.ok(!existsSync(old)); assert.ok(existsSync(fresh)); assert.ok(existsSync(foreign), 'чужой файл в папке не трогаем');
+  saveSetting('MEDIA_PUBLIC_URL', ''); saveSetting('MEDIA_SCP_TARGET', '');
 });
 
 test('кнопка «✓ Выложил»: пакет запоминает, где кнопка; отметка в кабинете меняет её в боте', async () => {

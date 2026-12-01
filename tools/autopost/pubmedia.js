@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { statSync, copyFileSync, mkdirSync } from 'node:fs';
+import { statSync, copyFileSync, mkdirSync, existsSync, readdirSync, unlinkSync, lstatSync } from 'node:fs';
 import path from 'node:path';
 import { notSent } from './publish.js';
 import { setting } from './secrets.js';
@@ -14,7 +14,7 @@ import { setting } from './secrets.js';
  * MEDIA_PUBLIC_URL — откуда он виден снаружи (https://oskolkihaosa.ru/m/).
  * Имя файла — хэш содержимого: ссылку не угадать, повторная выкладка того же файла ничего не копирует.
  *
- * ponytail: старые файлы не чистятся — раз в полгода `find … -mtime +30 -delete` на сервере, если места станет мало.
+ * Старше 30 дней — удаляются раз в час (cleanPublic), если папка на этой же машине.
  */
 
 const exec = promisify(execFile);
@@ -24,6 +24,22 @@ const done = new Map();
 export function publicTarget() {
   const base = setting('MEDIA_PUBLIC_URL'), target = setting('MEDIA_SCP_TARGET');
   return base && target ? { base, target } : null;
+}
+
+/* Чистка публичной папки: файлы старше days дней (ссылки из пакетов и для Instagram им уже не нужны). Только если папка — на этой машине. */
+export function cleanPublic(days = 30, now = Date.now()) {
+  const pt = publicTarget();
+  if (!pt || pt.target.includes(':') || !existsSync(pt.target)) return 0;
+  let n = 0;
+  for (const f of readdirSync(pt.target)) {
+    if (!/^[0-9a-f]{24}\.[a-z0-9]+$/.test(f)) continue; // только файлы, которые кладёт publicUrl, — чужое в папке не трогаем
+    try {
+      const p = path.join(pt.target, f), st = lstatSync(p);
+      if (st.isFile() && now - st.mtimeMs > days * 864e5) { unlinkSync(p); n++; }
+    } catch { /* файл исчез между чтением папки и проверкой */ }
+  }
+  if (n) done.clear(); // ссылки на удалённое больше не раздаём
+  return n;
 }
 
 export async function publicUrl(file) {

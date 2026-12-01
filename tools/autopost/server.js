@@ -11,12 +11,14 @@ import { account, dropAccount, setting, saveSetting } from './secrets.js';
 import { login, logout, userOf, changePassword, allowLogin, COOKIE } from './auth.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { notify, linkStart, unlink, linkState, pollUpdates, botUsername, onMarkButton, packageDone } from './notify.js';
+import { notify, linkStart, unlink, linkState, pollUpdates, botUsername, onMarkButton, packageDone, onBotVideo, botToken } from './notify.js';
+import { publishFileId } from './platforms/telegram.js';
+import { cleanPublic } from './pubmedia.js';
 import { PLATFORMS } from './platforms/index.js';
 import { oauth as vkidOauth } from './platforms/vkid.js';
 import { snapshotFollowers, analyticsState, siteState, vkCommunity, saveMusic, period } from './analytics.js';
 import { oracleRound } from './oracle.js';
-import { publishDue, recoverInterrupted, collectStats, maintainAccounts, problems, DRY, fmt, tasksFor, commentAfter } from './publish.js';
+import { publishDue, recoverInterrupted, collectStats, maintainAccounts, problems, DRY, fmt, tasksFor, commentAfter, captionOf } from './publish.js';
 
 /*
  * «Глашатай» — кабинет автопостинга: очередь, редактор публикаций, площадки, журнал.
@@ -442,6 +444,40 @@ async function handle(req, res) {
   return sendTagged(req, res, type, await readFile(file), `${st.mtimeMs}-${st.size}`);
 }
 
+/*
+ * Видео, присланное боту в ответ на пакет Telegram-канала (ролик тяжелее 50 МБ бот сам не загрузит): файл уже в Telegram,
+ * выкладываем его по file_id — предела нет — с подписью поста и кнопками «слушать». Отметка «публикуется» до отправки:
+ * второй присланный ролик пост не продублирует.
+ */
+export async function forwardedVideo({ chatId, fileId, video, replyTo }) {
+  const due = all("select * from targets where platform='telegram' and mode='manual' and status='due' order by planned_at");
+  // только ответом на свой пакет: иначе ролик может уйти под чужим постом
+  const t = replyTo == null ? null : due.find((x) => JSON.parse(x.tg_msgs || '[]').some(([c, m]) => String(c) === chatId && m === replyTo));
+  if (!t) return 'Не понял, к какому посту это видео. Ответьте роликом на сообщение «↩️ Можно не выкладывать руками…» нужного пакета — тогда выложу.';
+  if (DRY()) return 'Тестовый режим: в канал ничего не ушло.';
+  const acc = account('telegram');
+  if (acc?.status !== 'connected') return 'Telegram-канал не подключён в Глашатае («Площадки → Telegram»).';
+  if (acc.secret.token !== botToken()) return 'Уведомления идут от другого бота, чем публикует в канал, — такой ролик он выложить не может. Выложите вручную и нажмите «✓ Выложил».';
+  const post = parsePost(get('select * from posts where id=?', t.post_id));
+  // ролик подменяет файл поста — только если в посте ровно один ролик и он тяжелее предела (иначе потерялись бы другие файлы)
+  const infos = await Promise.all(post.media.map((m) => probe(m).catch(() => ({}))));
+  if (post.media.length !== 1 || !infos[0].video || !(infos[0].mb > fmt(t).rules.maxMB)) return 'В этом посте не один тяжёлый ролик — выложите его вручную и нажмите «✓ Выложил».';
+  const issues = await problems(t, post);
+  if (issues.length) return `Не выкладываю: ${issues.join('; ')}`;
+  if (!move(t.id, ['due'], 'publishing', { error: null })) return 'Этот пост уже выкладывается или вышел.';
+  let r;
+  try { r = await publishFileId({ account: acc, fileId, video, caption: captionOf(t, post) }); } catch (e) {
+    move(t.id, ['publishing'], e.notSent ? 'due' : 'unknown', { error: e.message });
+    log(`Telegram: присланный ролик не выложен: ${e.message}`, { postId: t.post_id, targetId: t.id, level: e.notSent ? 'warn' : 'error' });
+    return e.notSent ? `Telegram не принял: ${e.message}. Можно прислать ещё раз.` : 'Связь оборвалась посреди отправки — проверьте канал, ролик мог выйти. Повторно не присылайте.';
+  }
+  const tasks = tasksFor(t, post).map((x) => ({ ...x, done: true }));
+  move(t.id, ['publishing'], 'published', { url: r.url, remote_id: r.id, published_at: now(), error: r.captionLost ? `подпись следом не дошла: ${r.captionLost}` : null, tasks: JSON.stringify(tasks) });
+  packageDone(t.id).catch(() => {});
+  log(`Telegram: выложено из присланного в бот ролика ${r.url || ''}`, { postId: t.post_id, targetId: t.id });
+  return `✅ Выложено в канал${r.url ? `: ${r.url}` : ''}${r.captionLost ? `\n⚠️ Подпись отдельным сообщением не дошла (${r.captionLost}) — добавьте её в канал вручную.` : ''}`;
+}
+
 export const server = http.createServer((req, res) => handle(req, res).catch((e) => json(res, 500, { error: e.message })));
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -452,6 +488,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Раз в час: цифры публикаций (не чаще 6 ч на пост), снимок подписчиков (за день — последнее значение), продление ключей.
   const hourly = () => collectStats().then(snapshotFollowers).then(maintainAccounts).catch((e) => log(`цифры: ${e.message}`, { level: 'error' }));
   setInterval(hourly, 3600_000);
+  // публичная папка: файлы старше 30 дней — отдельно от цифр, чтобы сбой сети не мешал чистке
+  const clean = () => { try { const n = cleanPublic(); if (n) log(`публичная папка: удалено файлов старше 30 дней — ${n}`); } catch (e) { log(`публичная папка: чистка не прошла: ${e.message}`, { level: 'warn' }); } };
+  setInterval(clean, 3600_000); clean();
   // «Ворожея отвечает» — комментарии с номером карты под включёнными роликами
   setInterval(() => oracleRound().catch((e) => log(`Ворожея отвечает: ${e.message}`, { level: 'error' })), 30_000);
   hourly();
@@ -463,5 +502,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (t.status === 'published') return { already: true };
     return ACTIONS.mark(t, {}, by);
   });
+  onBotVideo(forwardedVideo);
   pollUpdates();
 }

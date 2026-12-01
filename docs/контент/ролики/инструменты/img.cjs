@@ -4,11 +4,14 @@ const puppeteer = require('/Users/vladislavzherebtsov/Cursor Проекты/Ос
 const fs = require('fs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * 600));
 const [refs, prompt, out, tag] = process.argv.slice(2);
+const AR = process.env.ASPECT || '9:16'; // соотношение сторон (ASPECT=3:4 — фото для Яндекс Музыки)
 (async () => {
   const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com'));
-  await page.bringToFront();
-  { const cdp = await page.createCDPSession(); const { windowId } = await cdp.send('Browser.getWindowForTarget'); const w = await page.evaluate(() => innerWidth); if (w < 1400) { await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: 1512, height: 950 } }); } } // узкое окно → мобильная раскладка Grok
+  // Окно не выводим вперёд (Владислав 1.12: перекидывало с его окна): страница считает себя в фокусе,
+  // узкое окно → не трогаем окно, а подменяем ширину страницы (иначе мобильная раскладка Grok)
+  { const cdp = await page.createCDPSession(); await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    if (await page.evaluate(() => innerWidth) < 1400) await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1512, height: 950, deviceScaleFactor: 0, mobile: false }); }
   const click = async (fn, arg, what) => {
     const h = await page.evaluateHandle(fn, arg); const el = h.asElement();
     if (!el) throw new Error('не найдено: ' + what);
@@ -29,12 +32,12 @@ const [refs, prompt, out, tag] = process.argv.slice(2);
   await page.evaluate(() => document.querySelector('button[aria-label="Изображение"]').click());
   if (!await until(() => document.querySelector('button[aria-label="Изображение"]').getAttribute('aria-pressed') === 'true', null, 8)) throw new Error('режим Изображение не включился');
   await sleep(1000);
-  for (let i = 0; i < 4 && !await page.evaluate(() => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes('9:16')); i++) {
+  for (let i = 0; i < 4 && !await page.evaluate((ar) => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes(ar), AR); i++) {
     await label('Соотношение сторон');
-    if (await until(() => [...document.querySelectorAll('[role=menuitemradio]')].some((e) => e.innerText.startsWith('9:16')), null, 4)) { await item('9:16'); }
+    if (await until((ar) => [...document.querySelectorAll('[role=menuitemradio]')].some((e) => e.innerText.startsWith(ar)), AR, 4)) { await item(AR); }
     await sleep(1200);
   }
-  if (!await page.evaluate(() => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes('9:16'))) throw new Error('9:16 не выбрался');
+  if (!await page.evaluate((ar) => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes(ar), AR)) throw new Error(`${AR} не выбрался`);
   await click(() => document.querySelector('[contenteditable=true]'), null, 'поле'); await sleep(500);
   await page.keyboard.sendCharacter(prompt); await sleep(1200);
   if (await page.evaluate(() => document.querySelector('[contenteditable=true]').innerText.length) < 20) throw new Error('запрос не вписался');
@@ -57,7 +60,8 @@ const [refs, prompt, out, tag] = process.argv.slice(2);
     await sleep(1500);
     if (!page.url().includes('/post/')) await page.goto(url, { waitUntil: 'domcontentloaded' });
   }
-  // скачать с куками
+  // скачать с куками (после тега страница перерисовывается — ждём картинку)
+  await until(() => [...document.querySelectorAll('img')].some((x) => /generated/.test(x.src) && x.getBoundingClientRect().width > 300), null, 30);
   const src = await page.evaluate(() => [...document.querySelectorAll('img')].filter((e) => /generated/.test(e.src)).sort((a, c) => c.getBoundingClientRect().width - a.getBoundingClientRect().width)[0].src);
   const s = await page.createCDPSession();
   const { cookies } = await s.send('Network.getCookies', { urls: [src] });

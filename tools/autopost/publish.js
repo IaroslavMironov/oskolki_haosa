@@ -2,7 +2,7 @@ import { db, all, get, move, log, now, parsePost, run } from './db.js';
 import { account, setAccountStatus, setting } from './secrets.js';
 import { abs, check, probe } from './media.js';
 import { PLATFORMS } from './platforms/index.js';
-import { notify, sendPackage } from './notify.js';
+import { notify, sendPackage, botToken } from './notify.js';
 import { publicTarget } from './pubmedia.js';
 
 /*
@@ -203,7 +203,7 @@ export async function publishDue() {
  * не ставят, поэтому смотрим и черновики. Прошло больше STALE_HOURS — не шлём (не заваливаем чат старьём).
  */
 try { db.exec('alter table targets add column reminded_at text'); } catch { /* уже есть */ }
-const MARK = { vk: '🟦', tiktok: '⬛' }; // площадка видна с одного взгляда, пакеты не сливаются
+const MARK = { vk: '🟦', tiktok: '⬛', telegram: '✈️' }; // площадка видна с одного взгляда, пакеты не сливаются
 export async function remindManual() {
   const rows = all(`select * from targets where mode='manual' and status in ('draft','scheduled','due') and reminded_at is null and planned_at <= ?
     order by planned_at limit 10`, now());
@@ -219,6 +219,8 @@ export async function remindManual() {
     await sendPackage({
       where: `${MARK[t.platform] || '✋'} ${p.title === 'ВКонтакте' ? 'VK' : p.title}${t.platform === 'tiktok' ? '' : ` · ${f.title}`}`, when, title: post.title.replace(/^Ролик:\s*/, ''),
       files: post.media.map(abs), caption: f.caption === 'none' ? '' : captionOf(t, post), comment: f.comment ? post.comment || '' : '', targetId: t.id,
+      // ролик можно прислать боту ответом — если пост в очереди (а не черновик) и бот уведомлений = бот канала
+      forward: t.platform === 'telegram' && t.status !== 'draft' && account('telegram')?.secret?.token === botToken(),
     });
   }
 }

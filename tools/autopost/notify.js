@@ -84,7 +84,7 @@ async function linkFor(f) {
   }
 }
 
-export async function sendPackage({ where, when, title, files = [], caption = '', comment = '', targetId = null }) {
+export async function sendPackage({ where, when, title, files = [], caption = '', comment = '', targetId = null, forward = false }) {
   const kb = targetId ? { inline_keyboard: [[{ text: '✓ Выложил', callback_data: `mark:${targetId}`, style: 'success' }]] } : null;
   const tag = `<b>${esc(where)}</b>`, head = `━━━━━━━━━━━━━━━━\n${tag} · ${esc(when)}\n${esc(title)}`;
   const texts = [caption && ['📝 подпись', caption], comment && ['💬 комментарий', comment]].filter(Boolean);
@@ -92,14 +92,16 @@ export async function sendPackage({ where, when, title, files = [], caption = ''
   const big = new Map();
   for (const f of files) { const i = await probe(f).catch(() => ({})); if (i.mb > BOT_MB) big.set(f, { mb: i.mb, url: await linkFor(f) }); }
   const oneVideo = files.length === 1 && isVideo(files[0]) && !big.size;
-  const btn = (isLast) => (kb && isLast ? { reply_markup: kb } : {});
+  // Telegram-канал с тяжёлым роликом: человек может прислать ролик боту ответом на пакет — бот выложит сам, с кнопками «слушать»
+  const hint = forward && big.size === 1 && files.length === 1 && isVideo(files[0]) ? '\n\n↩️ Можно не выкладывать руками: ответьте на это сообщение роликом — выложу в канал сам, с подписью и кнопками «слушать».' : '';
+  const btn = (isLast) => (kb && isLast && !hint ? { reply_markup: kb } : {});
   const sent = []; // сообщения с кнопкой
   for (const c of chatsAll()) {
     try {
       let m;
       if (!oneVideo) m = await tg('sendMessage', { chat_id: c, text: head, ...html, ...btn(!files.length && !texts.length) });
       for (const [i, f] of files.entries()) {
-        const extra = { ...(oneVideo ? { caption: head, parse_mode: 'HTML' } : {}), ...(kb && !texts.length && i === files.length - 1 ? { reply_markup: JSON.stringify(kb) } : {}) };
+        const extra = { ...(oneVideo ? { caption: head, parse_mode: 'HTML' } : {}), ...(kb && !hint && !texts.length && i === files.length - 1 ? { reply_markup: JSON.stringify(kb) } : {}) };
         // без размеров и длительности Telegram показывает вертикальный ролик криво (квадратом/сплющенным)
         if (big.has(f)) { const b = big.get(f); m = await tg('sendMessage', { chat_id: c, text: `${tag} · 📎 ${esc(path.basename(f))} — ${b.mb} МБ, больше, чем пропускает бот. Скачать полный файл:\n${esc(b.url)}`, ...html, ...(extra.reply_markup ? { reply_markup: JSON.parse(extra.reply_markup) } : {}) }); continue; }
         if (isVideo(f)) { const v = await probe(f); m = await tgFile('sendVideo', { chat_id: c, supports_streaming: true, width: v.width, height: v.height, duration: v.duration ? Math.round(v.duration) : null, ...extra }, 'video', f); }
@@ -108,8 +110,13 @@ export async function sendPackage({ where, when, title, files = [], caption = ''
       for (const [i, [label, text]] of texts.entries()) {
         m = await tg('sendMessage', { chat_id: c, text: `${tag} · ${label}\n<pre>${esc(text.slice(0, 3800))}</pre>`, ...html, ...btn(i === texts.length - 1) });
       }
+      if (hint) m = await tg('sendMessage', { chat_id: c, text: hint.trim(), ...(kb ? { reply_markup: kb } : {}) });
       if (kb && m?.message_id) sent.push([c, m.message_id]); // кнопка всегда под последним сообщением пакета
-    } catch (e) { console.warn('telegram (пакет):', e.message); }
+    } catch (e) {
+      console.warn('telegram (пакет):', e.message);
+      // пакет не дошёл — говорим об этом, а не молчим (1.12: клип 93 МБ не ушёл, никто не узнал)
+      await tg('sendMessage', { chat_id: c, text: `⚠️ Пакет «${title}» (${where}) не дошёл целиком: ${e.message}. Файлы и подпись — в кабинете.` }).catch(() => {});
+    }
   }
   if (targetId && sent.length) run('update targets set tg_msgs=? where id=?', JSON.stringify(sent), targetId);
 }
@@ -156,11 +163,23 @@ async function handleButton(q) {
   if (r.ok || r.already) await tg('editMessageReplyMarkup', { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: DONE_KB }).catch(() => {});
 }
 
+let videoHandler = null;
+/** Видео от подключённого человека в личке бота — сервер решает, что с ним делать (выложить в канал). */
+export const onBotVideo = (fn) => { videoHandler = fn; };
+
 export async function handleUpdate(u) {
   if (u?.callback_query) return handleButton(u.callback_query);
   const msg = u?.message;
   if (!msg?.chat || msg.chat.type !== 'private') return;
   const chatId = String(msg.chat.id), text = String(msg.text || '').trim();
+  const file = msg.video || (msg.document?.mime_type?.startsWith('video/') ? msg.document : null);
+  if (file && videoHandler) {
+    const who = get('select name from users where tg_chat_id=?', chatId);
+    if (!who) return tg('sendMessage', { chat_id: chatId, text: HELP });
+    const r = await videoHandler({ chatId, fileId: file.file_id, video: !!msg.video, replyTo: msg.reply_to_message?.message_id ?? null, by: who.name })
+      .catch((e) => `Не вышло: ${e.message}`);
+    return tg('sendMessage', { chat_id: chatId, text: r });
+  }
   if (/^\/stop\b/.test(text)) {
     run('update users set tg_chat_id=null, tg_name=null where tg_chat_id=?', chatId);
     return tg('sendMessage', { chat_id: chatId, text: 'Отключено: уведомлений больше не будет. Подключить снова — в Глашатае.' });

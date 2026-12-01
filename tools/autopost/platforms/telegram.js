@@ -4,7 +4,7 @@ import { call } from './http.js';
 import { saveAccount } from '../secrets.js';
 import { notSent } from '../publish.js';
 import { readFileSync } from 'node:fs';
-import { isVideo, mime, coverFile, REPO } from '../media.js';
+import { isVideo, mime, coverFile, probe, REPO } from '../media.js';
 
 /*
  * Кнопки «слушать» — под каждым постом канала (решение Владислава 18.11: «всегда с кнопками»), адреса в текст не пишем. Ведут на последнюю вышедшую песню сайта (data.js: песня с release,
@@ -62,6 +62,9 @@ export async function connectToken({ token, channel }) {
   } catch (e) { return { error: `Telegram: ${e.message}` }; }
 }
 
+// Без размеров кадра Telegram показывает ролик квадратом и сплющенным (1.12) — передаём их сами
+const dims = async (f) => { const v = await probe(f); return v.width ? { width: v.width, height: v.height, duration: Math.round(v.duration || 0) || null } : {}; };
+
 async function publish({ account: acc, files, caption, cover = {} }) {
   const { token, chat, username } = acc.secret;
   const link = (m) => (username ? `https://t.me/${username}/${m.message_id}` : null);
@@ -71,18 +74,29 @@ async function publish({ account: acc, files, caption, cover = {} }) {
   let first;
   if (files.length >= 2) {
     const short = caption.length <= CAPTION && !kb;
-    const media = files.map((f, i) => ({ type: isVideo(f) ? 'video' : 'photo', media: `attach://f${i}`, ...(i === 0 && short && caption ? { caption } : {}) }));
+    const media = await Promise.all(files.map(async (f, i) => ({ type: isVideo(f) ? 'video' : 'photo', media: `attach://f${i}`, ...(isVideo(f) ? { supports_streaming: true, ...(await dims(f)) } : {}), ...(i === 0 && short && caption ? { caption } : {}) })));
     [first] = await tg(token, 'sendMediaGroup', { chat_id: chat, media }, files.map((f, i) => [`f${i}`, f]));
     if (!short) await text(caption);
   } else if (files.length === 1) {
     const [f] = files, video = isVideo(f), short = caption.length <= CAPTION;
     // Обложка видео — Bot API 8.3 (sendVideo cover): своя картинка или кадр. В альбомах не ставим.
     const cov = video ? await coverFile(f, cover) : null;
-    first = await tg(token, video ? 'sendVideo' : 'sendPhoto', { chat_id: chat, ...(short && caption ? { caption } : {}), ...(short && kb ? { reply_markup: kb } : {}), ...(video ? { supports_streaming: true } : {}), ...(cov ? { cover: 'attach://cover' } : {}) },
+    first = await tg(token, video ? 'sendVideo' : 'sendPhoto', { chat_id: chat, ...(short && caption ? { caption } : {}), ...(short && kb ? { reply_markup: kb } : {}), ...(video ? { supports_streaming: true, ...(await dims(f)) } : {}), ...(cov ? { cover: 'attach://cover' } : {}) },
       [[video ? 'video' : 'photo', f], ...(cov ? [['cover', cov]] : [])]);
     if (!short) await text(caption);
   } else first = await text(caption);
   return { id: String(first.message_id), url: link(first) };
+}
+
+/* Видео, которое человек сам прислал боту (тяжелее 50 МБ — бот загрузить не может): уже лежит в Telegram, шлём по file_id. */
+export async function publishFileId({ account: acc, fileId, video = true, caption = '' }) {
+  const { token, chat, username } = acc.secret;
+  const kb = listenButtons(), short = caption.length <= CAPTION;
+  const m = await tg(token, video ? 'sendVideo' : 'sendDocument', { chat_id: chat, [video ? 'video' : 'document']: fileId, ...(short && caption ? { caption } : {}),
+    ...(short && kb ? { reply_markup: kb } : {}), ...(video ? { supports_streaming: true } : {}) });
+  let captionLost = null; // ролик уже в канале — сбой подписи следом не должен вернуть пост в «ждёт» (повтор продублирует ролик)
+  if (!short) await tg(token, 'sendMessage', { chat_id: chat, text: caption, ...(kb ? { reply_markup: kb } : {}) }).catch((e) => { captionLost = e.message; });
+  return { id: String(m.message_id), url: username ? `https://t.me/${username}/${m.message_id}` : null, captionLost };
 }
 
 /* Проверка без публики: бот всё ещё админ канала с правом публиковать; проверочное фото — в личку проверяющему. */
@@ -122,6 +136,6 @@ export default {
   ],
   formats: {
     post: { title: 'Пост', auto: true, cover: ['frame', 'image'], caption: 'auto', manual: ['Скачать файлы', 'Telegram → канал → вставить файлы и подпись', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'any', maxFiles: 10, maxMB: 50, bigToManual: true, needsText: true, maxCaption: MESSAGE },
-      hint: 'Текст, фото, ролик или альбом до 10 файлов. Подпись до 1024 знаков — под файлом, длиннее — отдельным сообщением следом. Файлы до 50 МБ: тяжелее бот Telegram не отправит — тогда Глашатай пришлёт вам пакет со ссылкой на файл, выкладываете вы (кнопок «слушать» у такого поста не будет — их ставит только бот).' },
+      hint: 'Текст, фото, ролик или альбом до 10 файлов. Подпись до 1024 знаков — под файлом, длиннее — отдельным сообщением следом. Файлы до 50 МБ: тяжелее бот Telegram не отправит — тогда Глашатай пришлёт вам пакет со ссылкой на файл: ответьте на него роликом — бот выложит сам, с подписью и кнопками «слушать»; или выложите вручную (тогда без кнопок).' },
   },
 };
