@@ -12,9 +12,9 @@ import { login, logout, userOf, changePassword, allowLogin, COOKIE } from './aut
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { notify, linkStart, unlink, linkState, pollUpdates, botUsername, onMarkButton, packageDone, onBotVideo, botToken } from './notify.js';
-import { publishFileId } from './platforms/telegram.js';
 import { cleanPublic } from './pubmedia.js';
 import { PLATFORMS } from './platforms/index.js';
+import { publishFileId } from './platforms/telegram.js'; // после index.js: иначе круговая загрузка (telegram → publish → index → telegram)
 import { oauth as vkidOauth } from './platforms/vkid.js';
 import { snapshotFollowers, analyticsState, siteState, vkCommunity, saveMusic, period } from './analytics.js';
 import { oracleRound } from './oracle.js';

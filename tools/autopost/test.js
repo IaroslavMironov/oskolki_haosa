@@ -482,3 +482,9 @@ test('кнопка «✓ Выложил»: пакет запоминает, гд
     assert.equal(method, 'editMessageReplyMarkup'); assert.equal(body.message_id, last); assert.equal(body.reply_markup.inline_keyboard[0][0].text, '✓ Выложено');
   } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); }
 });
+
+test('сервер загружается с нуля, в отдельном процессе (1.12 упал на круговой загрузке модулей)', async () => {
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(process.execPath, ['--input-type=module', '-e', "await import('./server.js')"],
+    { cwd: import.meta.dirname, env: { ...process.env, AUTOPOST_DRY: '1' }, stdio: 'pipe' });
+});
