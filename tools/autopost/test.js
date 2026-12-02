@@ -488,3 +488,31 @@ test('сервер загружается с нуля, в отдельном п�
   execFileSync(process.execPath, ['--input-type=module', '-e', "await import('./server.js')"],
     { cwd: import.meta.dirname, env: { ...process.env, AUTOPOST_DRY: '1' }, stdio: 'pipe' });
 });
+
+test('Ворожея: опрос YouTube укладывается в суточную квоту при любом числе роликов', async () => {
+  const { ytEverySec } = await import('./oracle.js');
+  assert.equal(ytEverySec(1), 30, 'один ролик — как раньше, раз в 30 с');
+  for (const n of [1, 5, 10, 30]) assert.ok(n * 86400 / ytEverySec(n) <= 5000, `${n} роликов — не больше 5 000 единиц в сутки`);
+});
+
+test('Instagram: ролик, выложенный руками без ссылки, Глашатай находит сам и собирает цифры', async () => {
+  const { collectStats } = await import('./publish.js');
+  saveAccount('instagram', { title: 'ig', secret: { token: 't', user: '42', host: 'fb' } });
+  const pid = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('премьера','video','п',?,?)", JSON.stringify([rel(clip)]), now()).lastInsertRowid);
+  const plan = '2026-12-01T16:25:00.000Z';
+  const id = Number(run("insert into targets (post_id, platform, format, planned_at, mode, status, published_at) values (?, 'instagram', 'reels', ?, 'manual', 'published', '2026-12-01T16:36:00.000Z')", pid, plan).lastInsertRowid);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    const body = /\/42\/media\?/.test(u) ? { data: [
+      { id: 'OLD', timestamp: '2026-11-30T16:01:00+0000', media_product_type: 'REELS', permalink: 'https://instagram.com/reel/old/' },
+      { id: 'POST', timestamp: '2026-12-01T16:31:00+0000', media_product_type: 'FEED', permalink: 'https://instagram.com/p/x/' },
+      { id: 'NEW', timestamp: '2026-12-01T16:30:00+0000', media_product_type: 'REELS', permalink: 'https://instagram.com/reel/new/' }] }
+      : /\/NEW\/insights/.test(u) ? { data: [{ name: 'views', values: [{ value: 120 }] }, { name: 'likes', values: [{ value: 9 }] }] } : { data: [] };
+    return new Response(JSON.stringify(body));
+  };
+  try { await collectStats({ force: true }); } finally { globalThis.fetch = real; }
+  assert.equal(T(id).remote_id, 'NEW', 'взят свой ролик рядом со временем, не пост и не вчерашний');
+  assert.equal(T(id).url, 'https://instagram.com/reel/new/');
+  assert.equal(JSON.parse(T(id).stats).views, 120);
+});

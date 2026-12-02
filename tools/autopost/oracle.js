@@ -22,6 +22,10 @@ db.exec(`create table if not exists oracle (
 try { db.exec('alter table targets add column oracle integer not null default 0'); } catch { /* уже есть */ }
 
 const YT_DAILY = 100; // ответ на YouTube стоит 50 единиц из 10 000 бесплатных в сутки; опрос раз в 30 с — ещё ~2 900 на ролик
+// Опрос YouTube стоит 1 единицу на ролик. Раз в 30 с на 5 роликах — 14 400 в сутки: квота кончалась, и вставали цифры
+// и подписчики YouTube (2.12). Поэтому общий расход опроса держим ~4 300 в сутки: чем больше роликов, тем реже каждый.
+export const ytEverySec = (n) => Math.max(30, n * 20);
+let ytLast = 0;
 const INTRO = ['🔮', '🔮 Карты легли.', '🕯', '🔮 Ворожея перевернула карту.', '🌒'];
 
 function site() {
@@ -68,7 +72,11 @@ export async function oracleRound() {
   const ctx = site();
   const targets = all(`select * from targets where oracle=1 and status='published' and removed_at is null and remote_id is not null
     and published_at > ?`, new Date(Date.now() - 30 * 864e5).toISOString());
+  const yt = targets.filter((t) => t.platform === 'youtube').length;
+  const ytNow = Date.now() - ytLast >= ytEverySec(yt) * 1000 - 5000; // −5 с: раунды идут раз в 30 с с небольшим сдвигом
+  if (ytNow && yt) ytLast = Date.now();
   for (const t of targets) {
+    if (t.platform === 'youtube' && !ytNow) continue;
     try { await serve(t, ctx); } catch (e) { warn(t, e.message); }
   }
 }

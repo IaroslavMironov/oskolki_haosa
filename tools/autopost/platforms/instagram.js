@@ -1,7 +1,7 @@
 import { statSync, openAsBlob } from 'node:fs';
 import { call, form } from './http.js';
 import { saveAccount } from '../secrets.js';
-import { log } from '../db.js';
+import { log, all, run } from '../db.js';
 import { notSent } from '../publish.js';
 import { publicUrl } from '../pubmedia.js';
 import { isVideo } from '../media.js';
@@ -135,8 +135,28 @@ async function publish({ account: acc, format, files, caption, progress, cover =
   return { id: mediaId, url: link.permalink || null };
 }
 
+/*
+ * Выложенное руками (пакет в бот, «✓ Выложил» без ссылки) находим сами, как у VK: свой ролик или пост, ближайший к плану
+ * (или к отметке, если раньше), не раньше чем за 6 ч до него и не позже 2 ч после отметки, ещё не привязанный к другой публикации.
+ * ponytail: сопоставление по времени, как у VK; два одинаковых поста в одни сутки могут перепутаться — тогда ссылку руками.
+ */
+async function findOwn(target, acc) {
+  if (target.format === 'story') return null; // истории в списке публикаций не отдаются
+  const r = await get(acc.secret.host || 'ig', `${acc.secret.user}/media`, acc.secret.token, { fields: 'id,permalink,timestamp,media_product_type', limit: 25 });
+  const taken = new Set(all("select remote_id from targets where platform='instagram' and remote_id is not null and id<>?", target.id).map((x) => x.remote_id));
+  const marked = Date.parse(target.published_at || new Date().toISOString()), plan = Math.min(Date.parse(target.planned_at), marked);
+  const best = (r.data || []).filter((m) => !taken.has(m.id) && (m.media_product_type === 'REELS') === (target.format === 'reels'))
+    .map((m) => ({ m, t: Date.parse(m.timestamp) })).filter(({ t }) => t >= plan - 6 * 3600e3 && t <= marked + 2 * 3600e3)
+    .sort((a, b) => Math.abs(a.t - plan) - Math.abs(b.t - plan))[0];
+  if (!best) return null;
+  run('update targets set remote_id=?, url=coalesce(url, ?) where id=?', best.m.id, best.m.permalink || null, target.id);
+  return best.m.id;
+}
+
 async function stats({ target, account: acc }) {
   const host = acc.secret.host || 'ig', token = acc.secret.token;
+  target = { ...target, remote_id: target.remote_id || await findOwn(target, acc) };
+  if (!target.remote_id) return null;
   const metric = target.format === 'story' ? 'views,reach' : 'views,reach,likes,comments,shares,saved';
   try {
     const r = await get(host, `${target.remote_id}/insights`, token, { metric });
