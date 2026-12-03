@@ -29,7 +29,7 @@ export const oauth = {
   start(redirect) {
     const state = crypto.randomBytes(24).toString('base64url'), verifier = crypto.randomBytes(48).toString('base64url');
     rememberLogin(state, verifier);
-    return `${ID}/authorize?${form({ response_type: 'code', client_id: APP, redirect_uri: redirect, state, scope: SCOPE,
+    return `${ID}/authorize?${form({ response_type: 'code', client_id: APP, redirect_uri: redirect, state, scope: SCOPE, prompt: 'consent', // окно разрешений — всегда: иначе VK оставляет прежние права (2.12: остался только профиль)
       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' })}`;
   },
   async callback(params, redirect) {

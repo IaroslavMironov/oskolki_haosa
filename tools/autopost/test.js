@@ -516,3 +516,10 @@ test('Instagram: ролик, выложенный руками без ссылк
   assert.equal(T(id).url, 'https://instagram.com/reel/new/');
   assert.equal(JSON.parse(T(id).stats).views, 120);
 });
+
+test('VK ID: вход просит права на статистику и всегда показывает окно разрешений (иначе остаются старые права)', async () => {
+  const { oauth } = await import('./platforms/vkid.js');
+  const u = new URL(oauth.start('https://кабинет.test/oauth/vkid/callback'));
+  assert.equal(u.searchParams.get('prompt'), 'consent');
+  assert.deepEqual(u.searchParams.get('scope').split(' ').sort(), ['groups', 'stats', 'video', 'wall']);
+});
