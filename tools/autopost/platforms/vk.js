@@ -5,7 +5,7 @@ import { saveAccount } from '../secrets.js';
 import { notSent } from '../publish.js';
 import { isVideo, mime } from '../media.js';
 import { run, all } from '../db.js';
-import { vkAdmin } from './vkid.js';
+import { vkAdmin, adminToken } from './vkid.js';
 
 /*
  * VK: стена и истории сообщества. Основа — Нейро-продюсер (src/channels/vk.js).
@@ -13,8 +13,8 @@ import { vkAdmin } from './vkid.js';
  *  — клипов в открытом API нет (shortVideo.* не документированы и работают только у приложений VK) → клип = пакет, выкладываем руками;
  *  — обычное видео (video.save) — только ключ пользователя с правом video, его VK даёт «в исключительных случаях» через поддержку → пакет;
  *  — истории — ключ сообщества с правом «истории» подходит;
- *  — wall.post и загрузка фото на стену по схеме API — ключ пользователя, но Нейро-продюсер публикует ключом сообщества.
- *    Проверить первым живым постом; отказ VK придёт понятной ошибкой «Ошибка», пост не выйдет дважды.
+ *  — пост без картинок — ключом сообщества; картинки на стену загружает только ключ пользователя — с 3.12 это ключ
+ *    администратора VK ID (бизнес-профиль подтверждён, право photos). Им же удаляем посты и видео (remove).
  */
 
 const V = '5.199';
@@ -41,7 +41,7 @@ async function upload(url, field, file) {
 /*
  * Фото на стену (getWallUploadServer) — только ключом пользователя. Проверено 17.11.2026:
  * ключом сообщества ошибка 27, а фото, загруженное «для сообщений», VK молча выкидывает из поста.
- * Поэтому с ключом сообщества посты с картинками идут «вручную» (rules.autoNoMedia), здесь — путь для ключа пользователя.
+ * Поэтому посты с картинками публикуем ключом администратора (VK ID, право photos) — rules.mediaNeedsAdmin.
  */
 async function wallPhoto(gid, token, file) {
   const server = await vk('photos.getWallUploadServer', { group_id: gid }, token);
@@ -70,10 +70,15 @@ export async function connectToken({ token, group }) {
 async function publish({ account: acc, format, files, caption, progress }) {
   const { token, gid } = acc.secret;
   if (format === 'post') {
+    // Картинки на стену VK загружает только ключ пользователя — берём ключ администратора (VK ID, право photos, 3.12)
+    // ключ не обновился — пост точно не уходил: «не вышел, повторю», а не «неясно, вышло ли»
+    const admin = files.length ? await adminToken().catch((e) => { throw notSent(`VK ID: ${e.message}`); }) : null;
+    if (files.length && !admin) throw notSent('VK: картинки к посту загружаются только после входа через VK ID («Площадки»)');
+    const key = admin || token;
     const attachments = [];
-    for (const f of files) { progress(`загружаю ${path.basename(f)}`); attachments.push(await wallPhoto(gid, token, f)); }
+    for (const f of files) { progress(`загружаю ${path.basename(f)}`); attachments.push(await wallPhoto(gid, key, f)); }
     // Отправка самого поста: 4xx/ошибка VK — не вышел; обрыв связи — «проверить вручную».
-    const r = await vk('wall.post', { owner_id: `-${gid}`, from_group: 1, message: caption, attachments: attachments.join(',') || null }, token, {});
+    const r = await vk('wall.post', { owner_id: `-${gid}`, from_group: 1, message: caption, attachments: attachments.join(',') || null }, key, {});
     return { id: String(r.post_id), url: `https://vk.com/wall-${gid}_${r.post_id}` };
   }
   if (format === 'story') {
@@ -166,8 +171,19 @@ async function test({ account: acc }) {
   return `текстовый пост создан отложенным на год вперёд (№${r.post_id}) — подписчики его не видят; удалите его в «Отложенных записях» сообщества`;
 }
 
+/** Удалить пост или клип сообщества (ключ администратора). Ссылка — из remote_id или url публикации. */
+async function remove({ target, account: acc }) {
+  const gid = acc?.secret?.gid, key = gid && await adminToken();
+  if (!key) throw new Error('удалить из VK можно только после входа через VK ID («Площадки»)');
+  const id = /^\d+$/.test(target.remote_id || '') ? `wall-${gid}_${target.remote_id}` : REF.exec(target.remote_id || '')?.[0] || REF.exec(target.url || '')?.[0];
+  const m = /(wall|clip|video)(-?\d+)_(\d+)/.exec(id || '');
+  if (!m) throw new Error('не знаю, какой это пост в VK — удалите его в VK сами');
+  if (m[1] === 'wall') await vk('wall.delete', { owner_id: m[2], post_id: m[3] }, key, {});
+  else await vk('video.delete', { owner_id: m[2], video_id: m[3] }, key, {});
+}
+
 export default {
-  title: 'ВКонтакте', color: '#4c8dff', publish, followers, connectToken, test, stats,
+  title: 'ВКонтакте', color: '#4c8dff', publish, remove, followers, connectToken, test, stats,
   connect: 'token',
   fields: [['token', 'Ключ доступа сообщества'], ['group', 'Ссылка на сообщество (можно пусто)']],
   // цифры постов на стене без входа администратора: id.vk.ru → приложение «Глашатай» → Service token
@@ -180,8 +196,8 @@ export default {
     'После подключения опубликуйте первый пост и проверьте, что он вышел: публикацию ключом сообщества VK официально не описывает.',
   ],
   formats: {
-    post: { title: 'Пост', auto: true, cover: [], caption: 'auto', manual: ['Скачать картинки', 'VK → сообщество → «Создать запись»: текст и картинки (для релиза — прикрепить трек из VK Музыки)', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'images', maxImages: 10, needsText: true, maxCaption: 15000, allowEmpty: true, autoNoMedia: true },
-      hint: 'Автоматом — только текст: картинки ключом сообщества VK загрузить не даёт (проверено). Пост с картинками — «вручную»: Глашатай напомнит и даст картинку с подписью. Трек из VK Музыки тоже прикрепляется вручную.' },
+    post: { title: 'Пост', auto: true, cover: [], caption: 'auto', manual: ['Скачать картинки', 'VK → сообщество → «Создать запись»: текст и картинки (для релиза — прикрепить трек из VK Музыки)', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'images', maxImages: 10, needsText: true, maxCaption: 15000, allowEmpty: true, mediaNeedsAdmin: true },
+      hint: 'Пост с картинками и подписью Глашатай публикует сам (ключ администратора VK ID — войдите через VK ID в «Площадках»). Трек из VK Музыки к посту не прикрепляется — такой пост выберите «вручную».' },
     story: { title: 'История', auto: true, cover: [], caption: 'none', manual: ['Скачать файл', 'VK → сообщество → История: файл', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'any', maxFiles: 1, maxSec: 60, vertical: true },
       hint: 'Картинка или ролик до 60 с, сразу в ленту историй.' },
     clip: { title: 'Клип', auto: false, comment: 'manual', cover: [], caption: 'auto', manual: ['Скачать ролик', 'VK → Клипы → Загрузить: ролик, описание, обложку выбрать в VK', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', vertical: true, maxSec: 180 },

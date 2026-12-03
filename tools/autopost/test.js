@@ -521,5 +521,43 @@ test('VK ID: вход просит права на статистику и вс�
   const { oauth } = await import('./platforms/vkid.js');
   const u = new URL(oauth.start('https://кабинет.test/oauth/vkid/callback'));
   assert.equal(u.searchParams.get('prompt'), 'consent');
-  assert.deepEqual(u.searchParams.get('scope').split(' ').sort(), ['groups', 'stats', 'video', 'wall']);
+  assert.deepEqual(u.searchParams.get('scope').split(' ').sort(), ['groups', 'photos', 'stats', 'video', 'wall']);
+});
+
+test('VK: пост с картинкой — ключом администратора (VK ID с правом photos); без права — предупреждение до очереди; 🗑 удаляет пост в VK', async () => {
+  const { saveAccount } = await import('./secrets.js');
+  const { PLATFORMS } = await import('./platforms/index.js');
+  const { problems } = await import('./publish.js');
+  const { writeFileSync } = await import('node:fs');
+  const img = path.join(process.env.AUTOPOST_DATA, 'media', 'vkpost.jpg'); writeFileSync(img, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  saveAccount('vk', { title: 'тест', secret: { token: 'community', gid: '7' } });
+  saveAccount('vkid', { title: 'админ', secret: { access: 'admin', until: Date.now() + 3600e3, scope: 'wall stats groups video vkid.personal_info' } });
+  const pid = Number(run("insert into posts (title, kind, caption, media, approved_at) values ('глава','image','Глава вторая',?,?)", JSON.stringify([rel(img)]), now()).lastInsertRowid);
+  const id = Number(run("insert into targets (post_id, platform, format, planned_at, mode, status) values (?, 'vk', 'post', ?, 'auto', 'scheduled')", pid, now()).lastInsertRowid);
+  assert.ok((await problems(T(id))).some((p) => /VK ID с правом на фото/.test(p)), 'без права photos — предупреждение');
+  saveAccount('vkid', { title: 'админ', secret: { access: 'admin', until: Date.now() + 3600e3, scope: 'wall photos stats groups video' } });
+  assert.ok(!(await problems(T(id))).some((p) => /VK ID/.test(p)), 'с правом photos — можно в очередь');
+  const real = globalThis.fetch, seen = [];
+  globalThis.fetch = async (url, init) => {
+    const u = String(url), m = u.split('/').pop();
+    if (u.startsWith('https://upload.test')) return new Response(JSON.stringify({ photo: '[]', server: 1, hash: 'h' }));
+    const p = new URLSearchParams(init.body); seen.push([m, p.get('access_token'), Object.fromEntries(p)]);
+    const R = { 'photos.getWallUploadServer': { upload_url: 'https://upload.test/x' }, 'photos.saveWallPhoto': [{ owner_id: -7, id: 70 }], 'wall.post': { post_id: 99 }, 'wall.delete': 1 }[m];
+    return new Response(JSON.stringify({ response: R }));
+  };
+  try {
+    const r = await PLATFORMS.vk.publish({ account: { secret: { token: 'community', gid: '7' } }, format: 'post', files: [img], caption: 'Глава вторая', progress: () => {} });
+    assert.equal(r.url, 'https://vk.com/wall-7_99');
+    const post = seen.find(([m]) => m === 'wall.post');
+    assert.equal(post[1], 'admin', 'пост — ключом администратора'); assert.equal(post[2].attachments, 'photo-7_70'); assert.equal(post[2].from_group, '1');
+    assert.equal(seen.find(([m]) => m === 'photos.getWallUploadServer')[1], 'admin');
+    seen.length = 0;
+    await PLATFORMS.vk.remove({ target: { remote_id: '99', url: r.url }, account: { secret: { gid: '7' } } });
+    assert.deepEqual(seen.map(([m, t, p]) => [m, t, p.owner_id, p.post_id]), [['wall.delete', 'admin', '-7', '99']]);
+    // ключ VK ID не обновился — пост точно не уходил: «не вышел» (повторится), а не «неясно, вышло ли»
+    saveAccount('vkid', { title: 'админ', secret: { access: 'old', until: Date.now() - 1000, refresh: 'r', device: 'd', scope: 'wall photos' } });
+    globalThis.fetch = async () => new Response(JSON.stringify({}));
+    const err = await PLATFORMS.vk.publish({ account: { secret: { token: 'community', gid: '7' } }, format: 'post', files: [img], caption: 'x', progress: () => {} }).catch((e) => e);
+    assert.ok(err.notSent, 'сбой ключа — notSent'); assert.match(err.message, /VK ID/);
+  } finally { globalThis.fetch = real; }
 });

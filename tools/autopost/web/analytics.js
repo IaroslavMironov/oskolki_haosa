@@ -153,7 +153,7 @@ function table(posts, platforms) {
       <td class="an-title"><a href="#" data-edit="${p.post_id}">${esc(p.title)}</a></td>
       <td class="num">${fmt(p.stats?.views)}</td><td class="num" title="${p.stats?.reach_subscribers != null ? `из них подписчиков: ${fmt(p.stats.reach_subscribers)}` : ''}">${fmt(p.stats?.reach)}</td><td class="num">${fmt(p.stats?.likes)}</td><td class="num">${fmt(p.stats?.comments)}</td>
       <td class="num">${er(p) == null ? '—' : `${(er(p) * 100).toFixed(1)}%`}</td>
-      <td class="an-act">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть">↗</a>` : ''}<button class="link small" data-removed="${p.id}" title="Удалили на площадке — убрать из аналитики">✕</button></td></tr>`).join('')}</tbody></table></div>`;
+      <td class="an-act">${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener" title="Открыть">↗</a>` : ''}${p.platform === 'vk' ? `<button class="link small" data-removed="${p.id}" data-delete="1" title="Удалить пост из VK и из аналитики">🗑</button>` : ''}<button class="link small" data-removed="${p.id}" title="Удалили на площадке — убрать из аналитики">✕</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 
 let seq = 0;
@@ -189,8 +189,9 @@ export async function renderAnalytics(el, colors, api) {
     renderAnalytics(el, colors, api);
   };
   for (const b of el.querySelectorAll('[data-removed]')) b.onclick = async () => {
-    if (!confirm('Эту публикацию удалили на площадке? Она пропадёт из аналитики (в журнале останется).')) return;
-    await api('POST', `/api/targets/${b.dataset.removed}/removed`, {});
+    const del = !!b.dataset.delete;
+    if (!confirm(del ? 'Удалить этот пост из VK? Он пропадёт и со стены, и из аналитики. Вернуть нельзя.' : 'Эту публикацию удалили на площадке? Она пропадёт из аналитики (в журнале останется).')) return;
+    try { await api('POST', `/api/targets/${b.dataset.removed}/removed`, del ? { delete: true } : {}); } catch (err) { alert(err.message); }
     renderAnalytics(el, colors, api);
   };
   const again = () => { try { localStorage.setItem('an-range', JSON.stringify(R)); } catch { /* не запомнили — не страшно */ } renderAnalytics(el, colors, api).catch((e) => alert(e.message)); };

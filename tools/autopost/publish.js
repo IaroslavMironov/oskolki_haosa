@@ -64,7 +64,7 @@ export async function problems(t, post = parsePost(get('select * from posts wher
   if (/\[(ссылка|вставить|TODO)[^\]]*\]/i.test(captionOf(t, post))) out.push('в подписи осталась заглушка вида «[ссылка]» — замените её');
   if (t.mode === 'auto' && !f.auto) out.push('этот формат площадка не даёт публиковать автоматически — только пакет для ручной');
   if (t.mode === 'auto' && f.rules.needsPublic && !publicTarget()) out.push(`${PLATFORMS[t.platform].title}: картинки берутся только по публичной ссылке, а папки нет — выберите «вручную» (ролики Reels идут автоматом)`);
-  if (t.mode === 'auto' && f.rules.autoNoMedia && post.media.length) out.push(`${PLATFORMS[t.platform].title}: картинки автоматом не загружаются — выберите «вручную», Глашатай напомнит и даст файл с подписью`);
+  if (t.mode === 'auto' && f.rules.mediaNeedsAdmin && post.media.length && (account('vkid')?.status !== 'connected' || !/\bphotos\b/.test(account('vkid')?.secret?.scope || ''))) out.push(`${PLATFORMS[t.platform].title}: картинки к посту загружаются только после входа через VK ID с правом на фото («Площадки» → «Войти через VK ID») — или выберите «вручную»`);
   if (t.mode === 'auto' && !DRY() && account(t.platform)?.status !== 'connected') out.push(`${PLATFORMS[t.platform].title} не подключён`);
   // Reels без выбранной обложки Instagram берёт кадр сам, и сменить его потом нельзя (дважды выходило так 17–18.11)
   if (t.platform === 'instagram' && t.format === 'reels' && post.media.some((m) => /\.(mp4|mov)$/i.test(m)) && post.cover_sec == null && !post.cover_image)

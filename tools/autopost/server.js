@@ -201,8 +201,13 @@ const ACTIONS = {
   },
   // Ссылка к уже вышедшему (например, TikTok опубликован из приложения, а ссылку вставили позже).
   // Пост удалили на площадке — убрать из аналитики (и вернуть, если ошиблись).
-  removed(t, b, by) {
+  async removed(t, b, by) {
     if (t.status !== 'published') return { error: 'убрать можно только вышедшее' };
+    // площадка умеет удалять сама (VK, 3.12) — удаляем пост там, потом убираем из аналитики
+    if (b.on !== false && b.delete && PLATFORMS[t.platform].remove) {
+      try { await PLATFORMS[t.platform].remove({ target: t, account: account(t.platform) }); } catch (e) { return { error: e.message }; }
+      log(`${PLATFORMS[t.platform].title}: пост удалён`, { postId: t.post_id, targetId: t.id, by });
+    }
     run('update targets set removed_at=?, updated_at=? where id=?', b.on === false ? null : now(), now(), t.id);
     log(`${PLATFORMS[t.platform].title}: ${b.on === false ? 'возвращено в аналитику' : 'удалено на площадке — убрано из аналитики'}`, { postId: t.post_id, targetId: t.id, by });
     return { ok: true };

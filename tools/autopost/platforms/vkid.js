@@ -11,7 +11,7 @@ import { account, saveAccount, rememberLogin, loginVerifier, forgetLogin, settin
 
 const ID = 'https://id.vk.ru';
 const APP = process.env.VKID_APP_ID || '54905675';
-const SCOPE = 'wall stats groups video';
+const SCOPE = 'wall photos stats groups video'; // photos — картинки к постам (3.12: без него photos.getWallUploadServer — ошибка 15)
 const V = '5.199';
 
 async function tokenRequest(params) {
@@ -45,6 +45,9 @@ export const oauth = {
     return { title: `${title} — права: ${b.scope || '?'}` };
   },
 };
+
+/** Ключ администратора для публикации в VK; null — вход через VK ID не сделан. */
+export const adminToken = () => token();
 
 async function token() {
   const a = account('vkid');
