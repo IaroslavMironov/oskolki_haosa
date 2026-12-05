@@ -77,6 +77,7 @@ tools/
     platforms/                  vk, youtube, instagram, tiktok, telegram (+ vkid — вход администратора VK для цифр)
     notify.js                   бот Telegram: пакеты (тяжелее 50 МБ — ссылкой), «✓ Выложил», тревоги; ролик ответом на пакет → server.js forwardedVideo
     analytics.js                подписчики, цифры публикаций, Яндекс Метрика — всё за выбранный период (по дням / неделям)
+    studio-import.js            снимок VK Студии (собирает tools/vk-studio.js через Chrome с входом во ВКонтакте) → база
     oracle.js                   Ворожея отвечает раскладом на слово «расклад» в комментариях
     plan.js, plans/             загрузка контент-плана черновиками
     db.js, secrets.js, auth.js  база, ключи, вход

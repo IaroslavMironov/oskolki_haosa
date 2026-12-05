@@ -427,7 +427,7 @@ body.readonly :is(input, textarea, select) { pointer-events: none; }
 /* Аналитика: блок «Сайт» — плитка слева, источники справа */
 .an-site { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 20px; align-items: start; }
 .an-h4 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
-.an-site .an-bars + .an-h4 { margin-top: 16px; }
+.an-site .an-bars + .an-h4, .an-site + .an-h4, .an-bars + .an-h4 { margin-top: 16px; }
 @media (max-width: 700px) { .an-site { grid-template-columns: 1fr; } }
 .an-act { white-space: nowrap; } .an-act button { margin-left: 8px; opacity: .5; } .an-act button:hover { opacity: 1; }
 

@@ -81,6 +81,25 @@ export function saveMusic(b, by) {
   return { ok: true };
 }
 
+/*
+ * VK Студия: снимок собирает tools/vk-studio.js (браузер с входом во ВКонтакте), сюда — через studio-import.js.
+ * Храним снимки целиком; в кабинет — последний снимок + слушатели по дням из всех снимков (каждый даёт 7 дней).
+ */
+db.exec('create table if not exists studio (at text primary key, data text not null)');
+export function saveStudio(s) {
+  if (!s?.at || !s.artist || !Array.isArray(s.tracks)) throw new Error('не похоже на снимок VK Студии');
+  run('insert into studio (at, data) values (?,?) on conflict(at) do update set data=excluded.data', s.at, JSON.stringify(s));
+  log(`VK Студия: цифры обновлены (треков: ${s.tracks.length})`);
+}
+export function studioState() {
+  // ponytail: последние 60 снимков (каждый — 7 дней); если собирать чаще раза в неделю и нужна история больше — хранить дни отдельной таблицей
+  const snaps = all('select data from (select at, data from studio order by at desc limit 60) order by at').map((r) => JSON.parse(r.data));
+  if (!snaps.length) return null;
+  const merge = (pick) => Object.entries(Object.assign({}, ...snaps.map(pick))).sort().map(([day, count]) => ({ day, count }));
+  const { activity, ...last } = snaps.at(-1);
+  return { ...last, days: merge((x) => x.days), tracks: last.tracks.map(({ activity: _, ...t }) => ({ ...t, days: merge((x) => x.tracks.find((y) => y.id === t.id)?.days || {}) })) };
+}
+
 export function analyticsState(P = period()) {
   // Подписчики: снимки внутри периода (прирост — от первого до последнего); публикации — вышедшие в период (дни по Москве).
   const rows = all('select * from followers where day >= ? and day <= ? order by day', P.from, P.to);
@@ -95,6 +114,7 @@ export function analyticsState(P = period()) {
       followers: (series[k] || []).map((r) => ({ day: r.day, count: r.count, ...JSON.parse(r.extra || '{}') })),
     }])),
     music: all('select month, vk, yandex, income from music order by month'),
+    studio: studioState(),
     posts: all(`select t.id, t.platform, t.format, t.url, t.published_at, t.stats, t.stats_at, p.id as post_id, p.title, p.release
       from targets t join posts p on p.id=t.post_id where t.status='published' and t.removed_at is null and t.published_at >= ? and t.published_at < ?
       order by t.published_at desc`, start, end)

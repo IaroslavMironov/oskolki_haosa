@@ -121,6 +121,32 @@ function vkBlock(v) {
       <div><b class="up">+${fmt(sum('subscribed'))}</b><span>подписались</span></div><div><b class="down">−${fmt(sum('unsubscribed'))}</b><span>отписались</span></div></div></div>`;
 }
 
+/* VK Музыка из Студии: последний снимок (собирает Claude по просьбе) — слушатели, источники, треки, кто слушает. */
+function studio(s) {
+  if (!s) return '<p class="an-muted">Цифр из VK Студии ещё нет — попросите Claude «собери статистику из Студии».</p>';
+  const a = s.artist, pct = (n) => `${esc(String(n).replace('.', ','))}%`;
+  const bars = (list) => { const max = Math.max(1, ...list.map((x) => x.percent)); return `<div class="an-bars">${list.map((x) => `<div class="an-bar" title="${esc(x.name)}: ${pct(x.percent)} прослушиваний за 7 дней">
+    <span class="an-bar-name">${esc(x.name)}</span><span class="an-bar-track"><i style="width:${Math.max(2, (x.percent / max) * 100)}%"></i></span><span class="an-bar-val">${pct(x.percent)}</span></div>`).join('')}</div>`; };
+  const rec = (t) => t.sources.find((x) => x.name === 'Рекомендации')?.percent;
+  const age = s.audience ? s.audience.labels.map((l, i) => ({ l, v: (s.audience.men[i] || 0) + (s.audience.women[i] || 0) })).sort((x, y) => y.v - x.v).slice(0, 2) : [];
+  const men = s.audience ? Math.round(s.audience.men.reduce((x, y) => x + y, 0)) : null;
+  const tracks = [...s.tracks].sort((x, y) => (y.listeners7 ?? 0) - (x.listeners7 ?? 0));
+  return `<p class="an-muted small">Снимок из VK Студии от ${new Date(s.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })} · обновляется, когда попросите Claude собрать цифры</p>
+    <div class="an-site"><section class="an-tile"><header><span class="chip" style="--c:#4c8dff">VK Музыка</span><span class="an-muted">слушатели по дням</span></header>
+      <div class="an-big">${fmt(a.listeners30)}</div><div class="an-sub">слушателей за 30 дней · за 7 дней ${fmt(a.listeners7)} · сейчас слушают ${fmt(a.now)}</div>
+      ${spark(s.days, 'Слушатели VK Музыки по дням')}</section>
+    <div class="an-kv"><div><b>${fmt(a.adds30)}</b><span>добавили себе за 30 дней</span></div><div><b>${fmt(a.shared30)}</b><span>поделились за 30 дней</span></div>
+      ${s.fans.map((f) => `<div title="${esc(f.note)}"><b>${fmt(f.count)}</b><span>${esc(f.name.toLowerCase())}</span></div>`).join('')}</div></div>
+    <h4 class="an-h4">Откуда слушают <span class="an-muted">· 7 дней</span></h4>${bars(s.sources)}
+    <h4 class="an-h4">Треки <span class="an-muted">· слушатели и добавления за 7 дней, изменение — к прошлым 7 дням</span></h4>
+    <div class="an-table-wrap"><table class="an-table"><thead><tr><th>Трек</th><th class="num">Слушатели</th><th class="num">Добавили</th><th class="num">За прошлый месяц</th><th class="num">Из рекомендаций</th><th>По дням</th></tr></thead>
+    <tbody>${tracks.map((t) => `<tr><td>${esc(t.title)} <span class="an-muted small">${esc(t.release || '')}</span></td>
+      <td class="num">${fmt(t.listeners7)}${t.listeners7Delta ? ` <small class="${t.listeners7Delta > 0 ? 'up' : 'down'}">${t.listeners7Delta > 0 ? '+' : ''}${pct(t.listeners7Delta)}</small>` : ''}</td>
+      <td class="num">${fmt(t.adds7)}</td><td class="num">${fmt(t.month)}</td><td class="num">${rec(t) == null ? '—' : pct(rec(t))}</td><td>${spark(t.days, `${esc(t.title)}: слушатели по дням`)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="an-sub">${men != null ? `Слушают мужчины — ${men}%, чаще всего ${age.map((x) => esc(x.l)).join(' и ')} лет.` : ''}Города: ${s.cities.slice(0, 5).map((c) => `${esc(c.name)} ${fmt(c.n)}`).join(', ')}.</p>
+    ${s.related.length ? `<p class="an-sub">Похожие артисты (их слушатели — наши будущие): ${s.related.map(esc).join(', ')}.</p>` : ''}`;
+}
+
 /* Прослушивания по месяцам — вносит человек из кабинета артиста VK Музыки и Яндекса. */
 function music(rows) {
   const last = rows.at(-1);
@@ -172,6 +198,7 @@ export async function renderAnalytics(el, colors, api) {
     ${controls()}
     <h3 class="an-h">Подписчики <span class="an-muted">· прирост за период</span></h3>
     <div class="an-tiles">${Object.entries(P).map(([k, p]) => tile(k, p, p.color)).join('')}</div>
+    <h3 class="an-h">VK Музыка <span class="an-muted">· из VK Студии</span></h3>${(() => { try { return studio(A.studio); } catch { return '<p class="an-muted">Снимок VK Студии не разобрался — попросите Claude собрать цифры заново.</p>'; } })()}
     <h3 class="an-h">Прослушивания <span class="an-muted">· вносятся вручную раз в месяц</span></h3>${music(A.music)}
     <h3 class="an-h">ВКонтакте <span class="an-muted">· сообщество</span></h3>${vkBlock(A.vk)}
     <h3 class="an-h">Сайт <span class="an-muted">· Яндекс Метрика · посетители ${A.period.group === 'week' ? 'по неделям' : 'по дням'}</span></h3>${site(A.site, A.period.group)}

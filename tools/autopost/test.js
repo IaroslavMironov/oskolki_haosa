@@ -561,3 +561,15 @@ test('VK: пост с картинкой — ключом администрат
     assert.ok(err.notSent, 'сбой ключа — notSent'); assert.match(err.message, /VK ID/);
   } finally { globalThis.fetch = real; }
 });
+
+test('VK Студия: снимки складываются — последний снимок в кабинете, слушатели по дням из всех снимков; не снимок — ошибка', async () => {
+  const { saveStudio, analyticsState } = await import('./analytics.js');
+  const snap = (at, days, tdays) => ({ at, artist: { listeners30: 1 }, days, sources: [], countries: [], cities: [], fans: [], audience: null, related: [], tracks: [{ id: 5, title: 'Т', days: tdays, sources: [] }] });
+  saveStudio(snap('2026-12-01T00:00:00Z', { '2026-11-25': 10, '2026-11-26': 11 }, { '2026-11-26': 1 }));
+  saveStudio(snap('2026-12-05T00:00:00Z', { '2026-11-26': 12, '2026-12-04': 20 }, { '2026-12-04': 2 }));
+  const s = analyticsState().studio;
+  assert.equal(s.at, '2026-12-05T00:00:00Z');
+  assert.deepEqual(s.days, [{ day: '2026-11-25', count: 10 }, { day: '2026-11-26', count: 12 }, { day: '2026-12-04', count: 20 }]);
+  assert.deepEqual(s.tracks[0].days.map((d) => d.count), [1, 2]);
+  assert.throws(() => saveStudio({ at: 'x' }), /снимок/);
+});
