@@ -99,6 +99,8 @@ test('проверка файлов: горизонтальный ролик и 
   const bad = await problems({ platform: 'youtube', format: 'short', mode: 'auto', post_id: 0 }, { title: 't', media: [rel(wide)], caption: 'я'.repeat(3000) });
   assert.ok(bad.some((x) => x.includes('не вертикальный')));
   assert.ok(bad.some((x) => x.includes('подпись длиннее')));
+  const tags = await problems({ platform: 'instagram', format: 'reels', mode: 'auto', post_id: 0 }, { media: [rel(clip)], caption: 'песня #a #b #c #d #e #е6', cover_sec: 1 });
+  assert.ok(tags.some((x) => /хэштегов 6/.test(x)), 'больше 5 хэштегов в Instagram — ошибка');
   const ok = await problems({ platform: 'youtube', format: 'short', mode: 'auto', post_id: 0 }, { title: 't', media: [rel(clip)], caption: 'ок' });
   assert.deepEqual(ok, []);
 });
@@ -572,4 +574,25 @@ test('VK Студия: снимки складываются — последн�
   assert.deepEqual(s.days, [{ day: '2026-11-25', count: 10 }, { day: '2026-11-26', count: 12 }, { day: '2026-12-04', count: 20 }]);
   assert.deepEqual(s.tracks[0].days.map((d) => d.count), [1, 2]);
   assert.throws(() => saveStudio({ at: 'x' }), /снимок/);
+});
+
+test('Instagram: пробный Reels (отрывки) — Instagram получает trial_params и ролик не идёт в сетку профиля', async () => {
+  const { saveSetting } = await import('./secrets.js');
+  saveSetting('MEDIA_PUBLIC_URL', 'https://pub.test/m/'); saveSetting('MEDIA_SCP_TARGET', path.join(process.env.AUTOPOST_DATA, 'pub'));
+  const sent = []; const real = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (init.method === 'HEAD') return new Response('', { status: 200 });
+    if (init.method === 'POST' && /\/42\/media$/.test(u)) { sent.push(Object.fromEntries(new URLSearchParams(String(init.body)))); return new Response(JSON.stringify({ id: 'C1' })); }
+    if (/media_publish/.test(u)) return new Response(JSON.stringify({ id: 'M1' }));
+    if (/\/C1\?/.test(u)) return new Response(JSON.stringify({ status_code: 'FINISHED' }));
+    return new Response(JSON.stringify({ permalink: 'https://instagram.com/reel/m1/' }));
+  };
+  try {
+    for (const format of ['trial', 'reels']) await PLATFORMS.instagram.publish({ account: { secret: { token: 't', user: '42', host: 'ig' } }, format, files: [clip], caption: 'отрывок', progress: () => {} });
+  } finally { globalThis.fetch = real; }
+  assert.deepEqual(JSON.parse(sent[0].trial_params), { graduation_strategy: 'SS_PERFORMANCE' });
+  assert.equal(sent[0].share_to_feed, 'false', 'пробный — не в сетку профиля');
+  assert.equal(sent[1].trial_params, undefined, 'обычный Reels — без пробного режима');
+  assert.equal(sent[1].share_to_feed, 'true');
 });

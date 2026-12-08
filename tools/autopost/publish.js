@@ -67,7 +67,7 @@ export async function problems(t, post = parsePost(get('select * from posts wher
   if (t.mode === 'auto' && f.rules.mediaNeedsAdmin && post.media.length && (account('vkid')?.status !== 'connected' || !/\bphotos\b/.test(account('vkid')?.secret?.scope || ''))) out.push(`${PLATFORMS[t.platform].title}: картинки к посту загружаются только после входа через VK ID с правом на фото («Площадки» → «Войти через VK ID») — или выберите «вручную»`);
   if (t.mode === 'auto' && !DRY() && account(t.platform)?.status !== 'connected') out.push(`${PLATFORMS[t.platform].title} не подключён`);
   // Reels без выбранной обложки Instagram берёт кадр сам, и сменить его потом нельзя (дважды выходило так 17–18.11)
-  if (t.platform === 'instagram' && t.format === 'reels' && post.media.some((m) => /\.(mp4|mov)$/i.test(m)) && post.cover_sec == null && !post.cover_image)
+  if (t.platform === 'instagram' && ['reels', 'trial'].includes(t.format) && post.media.some((m) => /\.(mp4|mov)$/i.test(m)) && post.cover_sec == null && !post.cover_image)
     out.push('Instagram: выберите обложку (кадр или картинку) — без неё Reels выйдет с кадром, который выберет Instagram, и поменять его потом нельзя');
   return out;
 }

@@ -50,7 +50,7 @@ function lyrics(x, t, cy) {
     const out = cl((t - (end - .25)) / .25);
     x.save(); x.globalAlpha = 1 - out; x.translate(0, -out * 60);
     const size = 82; x.font = `600 ${size}px "Cormorant Garamond"`; x.textBaseline = 'alphabetic';
-    const rows = wrap(x, ln.words, 960), lh = size * 1.12, sp = x.measureText(' ').width;
+    const rows = wrap(x, ln.words, 820), lh = size * 1.12, sp = x.measureText(' ').width;
     rows.forEach((row, ri) => {
       const rw = row.reduce((s, o) => s + o.ww, 0) + sp * (row.length - 1); let xx = (W - rw) / 2;
       const y = cy + (ri - (rows.length - 1) / 2) * lh + size * .35;
@@ -72,7 +72,7 @@ function lyrics(x, t, cy) {
 function topLine(x, t) {
   const k = ease((t - .3) / .5) * (1 - cl((t - 4.6) / .5)); if (k <= 0) return;
   x.save(); x.globalAlpha = k; x.textAlign = 'center'; x.font = '500 30px Spectral'; x.letterSpacing = '8px'; x.fillStyle = '#d6a35c';
-  x.shadowColor = 'rgba(0,0,0,.95)'; x.shadowBlur = 16; x.fillText('ОСКОЛКИ ХАОСА · КОРОНА ГОРИТ', W / 2, 200); x.restore();
+  x.shadowColor = 'rgba(0,0,0,.95)'; x.shadowBlur = 16; x.fillText('ОСКОЛКИ ХАОСА · КОРОНА ГОРИТ', W / 2, 270); x.restore();
 }
 function logoMark(x, cx, cy, s, a, t) {
   x.save(); x.globalAlpha = a; x.translate(cx, cy); x.scale(s, s);
@@ -106,8 +106,8 @@ function say(x, t, t0, t1, lines, y, size) {
   x.restore();
 }
 function hook(x, t) {
-  say(x, t, 0, 1.75, ['Он убил брата', 'ради трона'], 235, 78);
-  say(x, t, 1.75, 3.8, ['Через тринадцать лет', 'ему пришло письмо'], 235, 74);
+  say(x, t, 0, 1.75, ['Он убил брата', 'ради трона'], 300, 78);
+  say(x, t, 1.75, 3.8, ['Через тринадцать лет', 'ему пришло письмо'], 300, 74);
   // финал
   const k = ease((t - 24.5) / .5); if (k <= 0) return;
   x.save(); x.globalAlpha = k; x.textAlign = 'center'; x.font = '600 120px "Cormorant Garamond"'; x.fillStyle = '#fff1e0';
@@ -121,7 +121,7 @@ window.render = t => {
   const g = X.createLinearGradient(0, 1050, 0, H); g.addColorStop(0, 'rgba(6,4,10,0)'); g.addColorStop(1, 'rgba(6,4,10,.75)'); X.fillStyle = g; X.fillRect(0, 1050, W, H - 1050);
   embers(X, t, .5);
   hook(X, t);
-  lyrics(X, t, 1400);
+  lyrics(X, t, 1250);
   endCard(X, t);
 };
 window.DUR = DUR;

@@ -76,7 +76,7 @@ export function preview({ platform, format, account, caption, title, files, when
       <div class="pv-text">${clamp(caption, 160, 'ещё')}</div></div>`;
   }
   if (platform === 'instagram') {
-    if (format === 'reels') return phone({ file: video, name, caption, lines: 1, note: 'В Reels подпись видна одной строкой, остальное — по нажатию.' });
+    if (format === 'reels' || format === 'trial') return phone({ file: video, name, caption, lines: 1, note: 'В Reels подпись видна одной строкой, остальное — по нажатию.' });
     if (format === 'story') return phone({ file: files[0], name, note: 'История живёт 24 часа, без подписи и стикеров.' });
     return `<div class="pv-card pv-ig">${head(name.replace(/^@/, ''), '')}
       <div class="pv-media sq">${files[0] ? media1(files[0]) : ''}${files.length > 1 ? `<span class="pv-count">1/${files.length}</span>` : ''}</div>

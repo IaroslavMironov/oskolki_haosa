@@ -119,7 +119,10 @@ async function publish({ account: acc, format, files, caption, progress, cover =
   progress('загружаю в Instagram');
   let id;
   // Обложка — кадр ролика (thumb_offset, мс). Свою картинку (cover_url) Instagram берёт только по публичной ссылке.
-  if (format === 'reels') id = await make(files[0], { media_type: 'REELS', caption, share_to_feed: true, ...(cover.sec != null ? { thumb_offset: Math.round(cover.sec * 1000) } : {}) });
+  // Пробный Reels (отрывки, 8.12): видят только неподписчики, в сетку профиля Instagram переносит сам, если зашёл (SS_PERFORMANCE).
+  if (format === 'reels' || format === 'trial') id = await make(files[0], { media_type: 'REELS', caption, share_to_feed: format === 'reels',
+    ...(format === 'trial' ? { trial_params: JSON.stringify({ graduation_strategy: 'SS_PERFORMANCE' }) } : {}),
+    ...(cover.sec != null ? { thumb_offset: Math.round(cover.sec * 1000) } : {}) });
   else if (format === 'image') id = await make(files[0], { caption });
   else if (format === 'story') id = await make(files[0], { media_type: 'STORIES' });
   else if (format === 'carousel') {
@@ -145,7 +148,7 @@ async function findOwn(target, acc) {
   const r = await get(acc.secret.host || 'ig', `${acc.secret.user}/media`, acc.secret.token, { fields: 'id,permalink,timestamp,media_product_type', limit: 25 });
   const taken = new Set(all("select remote_id from targets where platform='instagram' and remote_id is not null and id<>?", target.id).map((x) => x.remote_id));
   const marked = Date.parse(target.published_at || new Date().toISOString()), plan = Math.min(Date.parse(target.planned_at), marked);
-  const best = (r.data || []).filter((m) => !taken.has(m.id) && (m.media_product_type === 'REELS') === (target.format === 'reels'))
+  const best = (r.data || []).filter((m) => !taken.has(m.id) && (m.media_product_type === 'REELS') === ['reels', 'trial'].includes(target.format))
     .map((m) => ({ m, t: Date.parse(m.timestamp) })).filter(({ t }) => t >= plan - 6 * 3600e3 && t <= marked + 2 * 3600e3)
     .sort((a, b) => Math.abs(a.t - plan) - Math.abs(b.t - plan))[0];
   if (!best) return null;
@@ -219,10 +222,12 @@ export default {
     'Нажмите <b>Generate token</b> напротив аккаунта и вставьте ключ ниже. Ключ живёт 60 дней — сервис продлевает его сам.',
   ],
   formats: {
-    reels: { title: 'Reels', auto: true, comment: 'auto', cover: ['frame'], caption: 'auto', manual: ['Скачать ролик', 'Instagram → ＋ → Reels: ролик, подпись, обложка', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', vertical: true, minSec: 3, maxSec: 900, maxMB: 300, maxCaption: 2200 },
-      hint: 'Сразу в ленту и вкладку Reels. До 2200 знаков и 30 хэштегов. Кадр-обложку выбирайте здесь: у ролика, выложенного через Глашатай, Instagram обычно не даёт сменить обложку потом.' },
-    image: { title: 'Фото', auto: true, comment: 'auto', cover: [], caption: 'auto', manual: ['Скачать картинку', 'Instagram → ＋ → Публикация: картинка и подпись', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'image', jpeg: true, maxMB: 8, maxCaption: 2200, needsPublic: true }, hint: 'Только JPEG до 8 МБ, пропорции от 4:5 до 1.91:1.' },
-    carousel: { title: 'Карусель', auto: true, comment: 'auto', cover: [], caption: 'auto', manual: ['Скачать картинки', 'Instagram → ＋ → Публикация → выбрать несколько: картинки по порядку, подпись', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'images', minImages: 2, maxImages: 20, jpeg: true, maxMB: 8, maxCaption: 2200, needsPublic: true },
+    reels: { title: 'Reels', auto: true, comment: 'auto', cover: ['frame'], caption: 'auto', manual: ['Скачать ролик', 'Instagram → ＋ → Reels: ролик, подпись, обложка', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', vertical: true, minSec: 3, maxSec: 900, maxMB: 300, maxCaption: 2200, maxTags: 5 },
+      hint: 'Сразу в ленту и вкладку Reels. До 2200 знаков и 5 хэштегов (предел Instagram с 12.2025). Кадр-обложку выбирайте здесь: у ролика, выложенного через Глашатай, Instagram обычно не даёт сменить обложку потом.' },
+    trial: { title: 'Reels пробный', auto: true, comment: 'auto', cover: ['frame'], caption: 'auto', manual: ['Скачать ролик', 'Instagram → ＋ → Reels → «Пробный ролик»: ролик, подпись, обложка', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', vertical: true, minSec: 3, maxSec: 900, maxMB: 300, maxCaption: 2200, maxTags: 5 },
+      hint: 'Для отрывков: ролик видят только те, кто не подписан, в сетке профиля его нет. Если зайдёт, Instagram сам перенесёт его в профиль.' },
+    image: { title: 'Фото', auto: true, comment: 'auto', cover: [], caption: 'auto', manual: ['Скачать картинку', 'Instagram → ＋ → Публикация: картинка и подпись', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'image', jpeg: true, maxMB: 8, maxCaption: 2200, maxTags: 5, needsPublic: true }, hint: 'Только JPEG до 8 МБ, пропорции от 4:5 до 1.91:1.' },
+    carousel: { title: 'Карусель', auto: true, comment: 'auto', cover: [], caption: 'auto', manual: ['Скачать картинки', 'Instagram → ＋ → Публикация → выбрать несколько: картинки по порядку, подпись', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'images', minImages: 2, maxImages: 20, jpeg: true, maxMB: 8, maxCaption: 2200, maxTags: 5, needsPublic: true },
       hint: 'До 20 картинок; всё обрежется по пропорциям первой.' },
     story: { title: 'История', auto: true, cover: [], caption: 'none', manual: ['Скачать файл', 'Instagram → ＋ → История: файл, при желании стикер-ссылка на oskolkihaosa.ru', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'any', maxFiles: 1, maxSec: 60, maxMB: 100 },
       hint: 'Без подписи и стикеров: ссылку-стикер API поставить не даёт — для истории со ссылкой выбирайте «вручную».' },

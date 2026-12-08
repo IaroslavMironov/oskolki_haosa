@@ -62,24 +62,25 @@ def track(env, period, tight=100):
     return np.array(beats[::-1])
 
 
-out = {}
-for mp3 in sorted((ROOT / 'media' / 'previews').glob('*.mp3')):
-    env = onset_env(load(mp3))
-    period = tempo(env)
-    beats = track(env, period)
-    # подтягиваем к ближайшей атаке (±35 мс) и считаем силу удара
-    r = int(0.035 * FPS); res = []
-    for b in beats:
-        a, z = max(0, b - r), min(len(env), b + r + 1)
-        p = a + int(np.argmax(env[a:z]))
-        res.append([round(p / FPS, 3), round(float(env[p]), 2)])
-    strengths = np.array([s for _, s in res]); top = np.percentile(strengths, 90) or 1
-    res = [[t, round(float(min(1, s / top)), 2)] for t, s in res]
-    key = f'media/previews/{mp3.name}'
-    out[key] = res
-    print(f'{mp3.name:28s} {60 * FPS / period:6.1f} BPM  {len(res)} долей')
+if __name__ == '__main__':  # импорт функций (полное видео, music.py) не пересобирает opt/beats.js
+    out = {}
+    for mp3 in sorted((ROOT / 'media' / 'previews').glob('*.mp3')):
+        env = onset_env(load(mp3))
+        period = tempo(env)
+        beats = track(env, period)
+        # подтягиваем к ближайшей атаке (±35 мс) и считаем силу удара
+        r = int(0.035 * FPS); res = []
+        for b in beats:
+            a, z = max(0, b - r), min(len(env), b + r + 1)
+            p = a + int(np.argmax(env[a:z]))
+            res.append([round(p / FPS, 3), round(float(env[p]), 2)])
+        strengths = np.array([s for _, s in res]); top = np.percentile(strengths, 90) or 1
+        res = [[t, round(float(min(1, s / top)), 2)] for t, s in res]
+        key = f'media/previews/{mp3.name}'
+        out[key] = res
+        print(f'{mp3.name:28s} {60 * FPS / period:6.1f} BPM  {len(res)} долей')
 
-(ROOT / 'opt' / 'beats.js').write_text(
-    '// сгенерировано tools/beats.py — не править руками. [время, сила 0..1] для каждой доли\n'
-    f'window.BEATS = {json.dumps(out, separators=(",", ":"))};\n', encoding='utf-8')
-print('opt/beats.js', (ROOT / 'opt' / 'beats.js').stat().st_size // 1024, 'KB')
+    (ROOT / 'opt' / 'beats.js').write_text(
+        '// сгенерировано tools/beats.py — не править руками. [время, сила 0..1] для каждой доли\n'
+        f'window.BEATS = {json.dumps(out, separators=(",", ":"))};\n', encoding='utf-8')
+    print('opt/beats.js', (ROOT / 'opt' / 'beats.js').stat().st_size // 1024, 'KB')

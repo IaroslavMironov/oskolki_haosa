@@ -1,4 +1,5 @@
 // node frames.mjs t1,t2,...  → кадры-пробы png;  node frames.mjs all <fps> → поток jpeg в ffmpeg (stdout)
+import fs from 'fs';
 import puppeteer from 'puppeteer-core';
 const D = process.cwd();
 const b = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--allow-file-access-from-files'] });
@@ -14,7 +15,7 @@ if (process.argv[2] === 'all') {
     if (i % 300 === 0) process.stderr.write(`${i}/${n}\n`);
   }
 } else {
-  for (const t of process.argv[2].split(',').map(Number)) { await p.evaluate(t => render(t), t); await el.screenshot({ path: `${D}/test8/t${t}.png` }); }
+  for (const t of process.argv[2].split(',').map(Number)) { await p.evaluate(t => render(t), t); fs.mkdirSync(`${D}/test`, { recursive: true }); await el.screenshot({ path: `${D}/test/t${t}.png` }); }
 }
 if (errs.length) process.stderr.write('ОШИБКИ: ' + errs.join(' | ') + '\n');
 await b.close();

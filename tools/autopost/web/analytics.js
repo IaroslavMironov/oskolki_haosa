@@ -7,7 +7,7 @@
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU'));
 const dayRu = (d) => new Date(`${d}T12:00:00+03:00`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'Europe/Moscow' });
-const FORMAT = { short: 'Shorts', reels: 'Reels', post: 'Пост', image: 'Фото', carousel: 'Карусель', story: 'История', clip: 'Клип', video: 'Видео', draft: 'Черновик' };
+const FORMAT = { short: 'Shorts', reels: 'Reels', trial: 'Reels пробный', post: 'Пост', image: 'Фото', carousel: 'Карусель', story: 'История', clip: 'Клип', video: 'Видео', draft: 'Черновик' };
 
 let sort = { key: 'published_at', dir: -1 };
 let A = null;

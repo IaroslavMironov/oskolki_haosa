@@ -48,7 +48,7 @@ export async function probe(rel) {
 
 /*
  * Проверка файлов под правила формата площадки. rules (из platforms/*.js):
- * { media: 'video'|'image'|'images'|'any'|'none', minSec, maxSec, maxMB, maxImages, vertical, maxCaption }
+ * { media: 'video'|'image'|'images'|'any'|'none', minSec, maxSec, maxMB, maxImages, vertical, maxCaption, maxTags }
  * Возвращает список проблем по-русски; пустой — можно публиковать.
  */
 export async function check(rules, post, caption) {
@@ -66,6 +66,8 @@ export async function check(rules, post, caption) {
   if (rules.maxImages && images.length > rules.maxImages) out.push(`картинок больше ${rules.maxImages}`);
   if (rules.minImages && images.length < rules.minImages) out.push(`нужно хотя бы ${rules.minImages} картинки`);
   if (rules.maxCaption && caption.length > rules.maxCaption) out.push(`подпись длиннее ${rules.maxCaption} знаков (${caption.length})`);
+  const tags = caption.match(/#[\p{L}\p{N}_]+/gu)?.length || 0;
+  if (rules.maxTags && tags > rules.maxTags) out.push(`хэштегов ${tags}, площадка разрешает не больше ${rules.maxTags}`);
   if (rules.needsText && !caption.trim() && !files.length) out.push('пустой пост');
   for (const f of files) {
     const i = await probe(f).catch((e) => ({ error: e.message }));

@@ -41,33 +41,72 @@ const AR = process.env.ASPECT || '9:16'; // соотношение сторон 
   await click(() => document.querySelector('[contenteditable=true]'), null, 'поле'); await sleep(500);
   await page.keyboard.sendCharacter(prompt); await sleep(1200);
   if (await page.evaluate(() => document.querySelector('[contenteditable=true]').innerText.length) < 20) throw new Error('запрос не вписался');
+  // «Качество», а не «Скорость»: в «Скорости» Grok отдаёт 720 точек вместо 1008 (5.12)
+  await page.evaluate(() => { const q = [...document.querySelectorAll('button')].find((x) => /^Качество/.test(x.innerText.trim())); if (q && q.getAttribute('aria-pressed') !== 'true') q.click(); });
+  await sleep(600);
+  // Без опорной картинки Grok (с 5.12) не открывает результат, а кладёт его первым в полоску истории внизу слева
+  const thumbs = () => [...document.querySelectorAll('img')].filter((x) => /generated|imagine-public|assets\.grok/.test(x.src) && x.getBoundingClientRect().width < 80 && x.getBoundingClientRect().width > 0).map((x) => x.src);
+  const before = await page.evaluate(`(${thumbs})()[0] || ''`);
   await label('Отправить');
   console.log('отправлено');
-  if (!await until(() => /\/post\//.test(location.href) && [...document.querySelectorAll('img')].some((x) => /generated/.test(x.src) && x.getBoundingClientRect().width > 300) && !!document.querySelector('button[aria-label="Больше опций"]'), null, 150)) throw new Error('картинка не дождалась');
+  const opened = () => /\/post\//.test(location.href) && [...document.querySelectorAll('img')].some((x) => (/generated|imagine-public/.test(x.src) || x.src.startsWith("data:image/jpeg")) && x.getBoundingClientRect().width > 300);
+  let ok = false;
+  for (let i = 0; i < 360 && !ok; i++) {
+    await paint(); await sleep(1000);
+    if (await page.evaluate(opened)) { ok = true; break; }
+    // сетка вариантов (×4) прямо на странице запроса: картинки data: без ссылки — открываем первую кликом мыши
+    const tile = await page.evaluate(() => { const im = [...document.querySelectorAll('img')].find((x) => x.src.startsWith('data:image') && x.getBoundingClientRect().width > 200 && x.naturalWidth > 500); if (!im) return null; const q = im.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 3 }; });
+    if (tile && !/\/post\//.test(page.url())) {
+      await sleep(2500);
+      await page.mouse.click(tile.x, tile.y);
+      ok = await until(opened, null, 20);
+      if (ok) break;
+    }
+    const first = await page.evaluate(`(${thumbs})()[0] || ''`);
+    if (first && first !== before) {
+      await sleep(1500);
+      await page.evaluate((src) => { const im = [...document.querySelectorAll('img')].find((x) => x.src === src); if (im) (im.closest('a,button') || im).click(); }, first);
+      ok = await until(opened, null, 20);
+    }
+  }
+  if (!ok) throw new Error('картинка не дождалась');
   }
   await sleep(3000);
   const url = page.url();
-  // тег
+  // тег — кликами по самим элементам (клик по координатам попадал в соседний «Новый тег», 5.12); уже стоящий тег не трогаем — повторный клик его снимает
   if (tag) {
-    for (let i = 0; i < 5; i++) {
-      await label('Больше опций');
-      if (await until(() => [...document.querySelectorAll('[role=menuitem]')].some((e) => e.innerText.includes('Добавить в тег')), null, 3)) break;
-      await sleep(1500);
+    const menu = async () => {
+      await page.evaluate(() => document.querySelector('button[aria-label="Больше опций"]')?.click()); await sleep(1000); await paint();
+      await page.evaluate(() => [...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.includes('Добавить в тег'))?.click()); await sleep(1200); await paint();
+      return page.evaluate((t) => { const e = [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.innerText.trim() === t); return e ? (e.querySelector('svg') ? 'есть' : 'нет') : 'нет пункта'; }, tag);
+    };
+    const fresh = async () => { await page.goto(url, { waitUntil: 'domcontentloaded' }); await until(() => !!document.querySelector('button[aria-label="Больше опций"]'), null, 15); await sleep(1500); };
+    let st = await menu();
+    for (let i = 0; i < 2 && st === 'нет пункта'; i++) { await fresh(); st = await menu(); }
+    // в редакторе-холсте (так Grok открывает варианты с 5.12) меню тегов нет — тег ставит retag по списку сохранённого
+    if (st === 'нет пункта') { console.log(`тег «${tag}» не поставлен (нет меню) — ${url}`); }
+    else
+    if (st === 'нет') {
+      await page.evaluate((t) => [...document.querySelectorAll('[role=menu] [role=menuitem]')].find((x) => x.innerText.trim() === t).click(), tag); await sleep(1500);
+      await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find((x) => x.innerText.trim() === 'Отмена')?.click()); // «Новый тег» не создаём
+      await fresh();
+      if (await menu() !== 'есть') throw new Error(`тег «${tag}» не встал — картинка ${url}`);
     }
-    await item('Добавить в тег');
-    await until((t) => [...document.querySelectorAll('[role=menu] [role]')].some((e) => e.innerText.trim() === t), tag, 5);
-    await click((t) => [...document.querySelectorAll('[role=menu] [role]')].find((e) => e.innerText.trim() === t), tag, 'тег ' + tag);
-    await sleep(1500);
-    if (!page.url().includes('/post/')) await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await fresh();
   }
-  // скачать с куками (после тега страница перерисовывается — ждём картинку)
-  await until(() => [...document.querySelectorAll('img')].some((x) => /generated/.test(x.src) && x.getBoundingClientRect().width > 300), null, 30);
-  const src = await page.evaluate(() => [...document.querySelectorAll('img')].filter((e) => /generated/.test(e.src)).sort((a, c) => c.getBoundingClientRect().width - a.getBoundingClientRect().width)[0].src);
-  const s = await page.createCDPSession();
-  const { cookies } = await s.send('Network.getCookies', { urls: [src] });
-  const r = await fetch(src, { headers: { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; '), 'user-agent': await b.userAgent(), referer: 'https://grok.com/' } });
-  if (!r.ok) throw new Error('скачивание HTTP ' + r.status);
-  fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+  // скачать: картинка по ссылке (с куками) или встроенная в страницу (data:, с 5.12)
+  const big = (x) => (/generated|imagine-public/.test(x.src) || x.src.startsWith("data:image/jpeg")) && x.getBoundingClientRect().width > 300;
+  await until(`[...document.querySelectorAll('img')].some(${big})`, null, 30);
+  const src = await page.evaluate(`[...document.querySelectorAll('img')].filter(${big}).sort((a, c) => c.getBoundingClientRect().width - a.getBoundingClientRect().width)[0]?.src || ''`);
+  if (!src) throw new Error('картинка на странице не найдена — ' + page.url());
+  if (src.startsWith('data:')) fs.writeFileSync(out, Buffer.from(src.split(',')[1], 'base64'));
+  else {
+    const s = await page.createCDPSession();
+    const { cookies } = await s.send('Network.getCookies', { urls: [src] });
+    const r = await fetch(src, { headers: { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; '), 'user-agent': await b.userAgent(), referer: 'https://grok.com/' } });
+    if (!r.ok) throw new Error('скачивание HTTP ' + r.status);
+    fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+  }
   console.log('готово', out, url);
   b.disconnect();
 })().catch((e) => { console.error(e.message); process.exit(1); });
