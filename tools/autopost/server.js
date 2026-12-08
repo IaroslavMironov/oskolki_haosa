@@ -165,6 +165,7 @@ const ACTIONS = {
     return { ok: true };
   },
   unschedule(t, b, by) {
+    if (t.remote_id) return { error: 'ролик уже на площадке — откройте его там и нажмите «✓ Выложил» или «Отменить»' };
     if (!move(t.id, ['scheduled', 'due'], 'draft')) return { error: 'уже публикуется или опубликовано' };
     log(`снято с очереди: ${PLATFORMS[t.platform].title}`, { postId: t.post_id, targetId: t.id, by });
     return { ok: true };

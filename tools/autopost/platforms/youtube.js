@@ -73,14 +73,15 @@ async function token(acc) {
   }
 }
 
-async function publish({ account: acc, files: [file], caption, title, progress, private: priv = false, cover = {} }) {
+async function publish({ account: acc, files: [file], caption, title, progress, uploaded = () => {}, private: priv = false, cover = {} }) {
   const access = await token(acc);
   const tags = hashtags(caption).slice(0, 15);
+  const wantCover = !!(cover.image || cover.sec != null);
   // Название — до 100 знаков без < >; описание — до 5000 байт.
   const meta = {
     snippet: { title: title.replace(/[<>]/g, '').slice(0, 100), description: caption.replace(/[<>]/g, ''), tags, categoryId: '10', defaultLanguage: 'ru', defaultAudioLanguage: 'ru' },
-    // Музыка и ролики группы сделаны нейросетями — честная пометка «изменённый/синтетический контент».
-    status: { privacyStatus: priv ? 'private' : 'public', selfDeclaredMadeForKids: false, containsSyntheticMedia: process.env.YT_SYNTHETIC !== '0' },
+    // С обложкой — сначала скрытым: открываем, только когда обложка встала (21.11 ролик вышел без обложки — прокси не донёс её).
+    status: { ...status(priv), privacyStatus: priv || wantCover ? 'private' : 'public' },
   };
   const size = statSync(file).size;
   progress('открываю загрузку');
@@ -93,31 +94,58 @@ async function publish({ account: acc, files: [file], caption, title, progress, 
   progress(`загружаю ${(size / 1048576).toFixed(1)} МБ`);
   // ponytail: одним запросом, без докачки (308/Range) — ролики по 10–30 МБ; докачку — если связь с Google начнёт рваться.
   const { body: video } = await call(session, { method: 'PUT', body: await openAsBlob(file), headers: { 'content-type': 'video/mp4' } }, { timeout: 15 * 60_000 });
-  const note = cover.image || cover.sec != null ? await setCover(access, video.id, file, cover, progress) : '';
-  return { id: video.id, url: `https://youtube.com/shorts/${video.id}`, note };
+  const url = `https://youtube.com/shorts/${video.id}`;
+  uploaded({ id: video.id, url }); // ролик уже на YouTube — запомнить сразу: упадёт процесс, ссылка останется, повторной загрузки не будет
+  if (!wantCover) return { id: video.id, url, note: '' };
+  // Ролик уже на YouTube: дальше никаких notSent — иначе публикатор загрузил бы его второй раз.
+  try {
+    await finish({ access, id: video.id, file, cover, progress, priv });
+    return { id: video.id, url, note: 'обложка поставлена' };
+  } catch (e) {
+    return { id: video.id, url, pending: true, coverPending: true, permanent: !!e.permanent,
+      note: `ролик загружен скрытым — ${e.message}. ${e.permanent ? 'Сам не получится: поставьте обложку в Studio, откройте ролик и нажмите «✓ Выложил»' : 'Глашатай повторяет каждые 10 минут и откроет ролик, как только обложка встанет'}` };
+  }
 }
+
+const status = (priv) => ({ privacyStatus: priv ? 'private' : 'public', selfDeclaredMadeForKids: false,
+  // Музыка и ролики группы сделаны нейросетями — честная пометка «изменённый/синтетический контент».
+  containsSyntheticMedia: process.env.YT_SYNTHETIC !== '0' });
 
 /*
  * Обложка Shorts: thumbnails.set — с 03.11.2026 и для Shorts, но только после обработки ролика.
- * Ждём обработку до 4 минут; не дождались или YouTube отказал — ролик уже вышел, обложку можно поставить в Studio.
+ * Ждём обработку до 4 минут, обложку шлём до 3 раз (прокси бывает медленным), потом открываем ролик.
+ * Не вышло — бросаем ошибку: ролик остаётся скрытым, publish.js повторит через finish.
  * Нужны «расширенные функции» канала (подтверждённый телефон), иначе YouTube отвечает 403.
  */
-async function setCover(access, id, file, cover, progress) {
+async function finish({ access, account: acc, target, files, id = target?.remote_id, file = files?.[0], cover, progress = () => {}, priv = false }) {
+  access ||= await token(acc);
   const img = await coverFile(file, cover);
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; ; i++) {
     const { body } = await call(`https://www.googleapis.com/youtube/v3/videos?part=processingDetails&id=${id}`, { headers: { authorization: `Bearer ${access}` } }, { safe: true });
     const st = body.items?.[0]?.processingDetails?.processingStatus;
     if (st === 'succeeded') break;
-    if (st === 'failed' || st === 'terminated') return 'обложка не поставлена: YouTube не обработал ролик';
+    if (!body.items?.length) throw Object.assign(new Error('ролика нет на YouTube (удалён?)'), { permanent: true });
+    if (st === 'failed' || st === 'terminated') throw Object.assign(new Error('обложка не поставлена: YouTube не обработал ролик'), { permanent: true });
+    if (i >= 24) throw new Error('обложка не поставлена: YouTube ещё обрабатывает ролик');
     progress(`YouTube обрабатывает ролик перед обложкой… ${i * 10} с`);
     await new Promise((r) => setTimeout(r, 10_000));
   }
-  try {
-    await call(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${id}`, { method: 'POST', headers: { authorization: `Bearer ${access}`, 'content-type': 'image/jpeg' }, body: await openAsBlob(img) }, { safe: true });
-    return 'обложка поставлена';
-  } catch (e) {
-    return e.status === 403 ? 'обложка не поставлена: включите «расширенные функции» канала (YouTube Studio → Настройки → Канал → Доступные функции)' : `обложка не поставлена: ${e.message}`;
+  for (let i = 1; img; i++) { // обложку у поста убрали — просто открываем
+    try {
+      progress(`ставлю обложку${i > 1 ? ` (попытка ${i})` : ''}`);
+      await call(`https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${id}`, { method: 'POST', headers: { authorization: `Bearer ${access}`, 'content-type': 'image/jpeg' }, body: await openAsBlob(img) }, { safe: true, timeout: 180_000 });
+      break;
+    } catch (e) {
+      if (e.status === 403 && e.body?.error?.errors?.[0]?.reason !== 'quotaExceeded') throw Object.assign(new Error('обложка не поставлена: включите «расширенные функции» канала (YouTube Studio → Настройки → Канал → Доступные функции)'), { permanent: true });
+      if (i >= 3) throw new Error(`обложка не поставлена: ${e.message}`);
+      await new Promise((r) => setTimeout(r, 15_000));
+    }
   }
+  if (priv) return {};
+  progress('открываю ролик');
+  await call('https://www.googleapis.com/youtube/v3/videos?part=status', { method: 'PUT', headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ id, status: status(false) }) }, { safe: true });
+  return { url: `https://youtube.com/shorts/${id}` };
 }
 
 async function stats({ target, account: acc }) {
@@ -170,7 +198,7 @@ async function followers(acc) {
 }
 
 export default {
-  title: 'YouTube', color: '#ff3b3b', oauth, publish, stats, test, followers, comment, oracle,
+  title: 'YouTube', finish, color: '#ff3b3b', oauth, publish, stats, test, followers, comment, oracle,
   loopback: 'http://localhost:4777/oauth/youtube/callback',
   setup: 'Один раз, ≈15 минут, под Google-аккаунтом, которому принадлежит канал группы.',
   app: [['YT_CLIENT_ID', 'Client ID'], ['YT_CLIENT_SECRET', 'Client secret', true]],

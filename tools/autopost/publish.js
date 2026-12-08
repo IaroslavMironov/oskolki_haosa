@@ -59,6 +59,8 @@ export async function problems(t, post = parsePost(get('select * from posts wher
   const f = fmt(t);
   if (!f) return [`${t.platform}: формат «${t.format}» не поддерживается`];
   const out = await check(f.rules, post, captionOf(t, post));
+  // файл уже на площадке (скрытый ролик YouTube, черновик TikTok) — второй раз не загружаем (ревью 8.12)
+  if (t.remote_id && t.status !== 'due') out.push('этот ролик уже загружен на площадку — откройте его там и нажмите «✓ Выложил», а для нового выпуска сделайте «＋ Копия»');
   if (t.post_id && !post.approved_at) out.push('пост не утверждён — откройте его и нажмите «Утвердить»');
   if (f.rules.title && !(t.title || post.title)) out.push('нужно название');
   if (/\[(ссылка|вставить|TODO)[^\]]*\]/i.test(captionOf(t, post))) out.push('в подписи осталась заглушка вида «[ссылка]» — замените её');

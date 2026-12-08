@@ -101,6 +101,8 @@ test('проверка файлов: горизонтальный ролик и 
   assert.ok(bad.some((x) => x.includes('подпись длиннее')));
   const tags = await problems({ platform: 'instagram', format: 'reels', mode: 'auto', post_id: 0 }, { media: [rel(clip)], caption: 'песня #a #b #c #d #e #е6', cover_sec: 1 });
   assert.ok(tags.some((x) => /хэштегов 6/.test(x)), 'больше 5 хэштегов в Instagram — ошибка');
+  const again = await problems({ platform: 'youtube', format: 'short', mode: 'auto', post_id: 0, status: 'draft', remote_id: 'V' }, { title: 't', media: [rel(clip)], caption: 'ок' });
+  assert.ok(again.some((x) => /уже загружен/.test(x)), 'скрытый ролик сняли с очереди — второй раз не загружаем');
   const ok = await problems({ platform: 'youtube', format: 'short', mode: 'auto', post_id: 0 }, { title: 't', media: [rel(clip)], caption: 'ок' });
   assert.deepEqual(ok, []);
 });

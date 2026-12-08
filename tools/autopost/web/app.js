@@ -145,7 +145,7 @@ function renderQueue() {
           <a href="#" data-edit="${p.id}" class="ttl">${esc(p.title)}</a>${ts.some((t) => t.oracle) ? ' <span class="pill" title="Ворожея отвечает на номера карт в комментариях">🔮</span>' : ''}${!ts.some(toApprove) ? '' : ' <span class="pill gold" title="Подготовил Claude — посмотрите и утвердите, иначе в очередь не встанет">📝 на утверждении</span>'}
           <div class="sub muted small">${esc(p.caption.split('\n')[0].slice(0, 110))}</div>
           <div class="tl">${ts.map((t) => `<div class="tline">
-            ${chip(t.platform, t.format)}${lvl(levelOf(t))} ${openTasks(t) ? `<button class="tag-task" data-edit="${t.post_id}" title="${esc(t.tasks.filter((x) => !x.done).map((x) => x.title).join(', '))}">✋ ${openTasks(t)} ${openTasks(t) === 1 ? 'задача' : 'задачи'}</button>` : ''} ${t.status === 'due' && t.remote_id ? '<span class="pill gold">Черновик в TikTok — опубликуйте</span>' : pill(t.status)}
+            ${chip(t.platform, t.format)}${lvl(levelOf(t))} ${openTasks(t) ? `<button class="tag-task" data-edit="${t.post_id}" title="${esc(t.tasks.filter((x) => !x.done).map((x) => x.title).join(', '))}">✋ ${openTasks(t)} ${openTasks(t) === 1 ? 'задача' : 'задачи'}</button>` : ''} ${t.status === 'due' && t.remote_id ? `<span class="pill gold">${t.platform === 'youtube' ? (t.reminded_at ? 'Скрыт на YouTube — откройте в Studio' : 'Скрыт на YouTube — ждёт обложку') : 'Черновик в TikTok — опубликуйте'}</span>` : pill(t.status)}
             ${t.progress ? `<span class="prog">${esc(t.progress)}</span>` : ''}
             ${t.error ? `<span class="err">${esc(t.error)}</span>` : ''}
             ${t.stats ? `<span class="stats">${statsLine(t.stats)}</span>` : ''}
@@ -369,7 +369,7 @@ function editorState(t) {
     published: `✅ Опубликовано ${t.published_at ? when(t.published_at) : ''} ${t.url ? `· <a href="${esc(t.url)}" target="_blank" rel="noopener">Открыть ↗</a>` : ''} ${t.stats ? `· ${statsLine(t.stats)}` : ''}<br><span class="small">Пост уже на площадке — здесь его не изменить. Выпустить ещё раз — «＋ Копия».</span>`,
     publishing: '⏳ Публикуется прямо сейчас — подождите.',
     unknown: `⚠️ Связь оборвалась посреди отправки — проверьте площадку. ${esc(t.error || '')}`,
-    due: t.remote_id ? '◐ Ролик уже в TikTok (черновик во «Входящих»). Опубликуйте в приложении и отметьте «Опубликовано» в очереди.' : `✋ Пора выложить вручную (${when(t.planned_at)}) — «Пакет» в очереди. Правки здесь попадут в пакет.`,
+    due: t.remote_id ? (t.platform === 'youtube' ? `◐ Ролик загружен на YouTube скрытым: обложка не встала${t.error ? ` (${esc(t.error)})` : ''}. ${t.reminded_at ? 'Глашатай больше не повторяет: поставьте обложку в YouTube Studio, откройте ролик и нажмите «✓ Выложил».' : 'Глашатай повторяет каждые 10 минут и откроет ролик сам.'}` : '◐ Ролик уже в TikTok (черновик во «Входящих»). Опубликуйте в приложении и отметьте «Опубликовано» в очереди.') : `✋ Пора выложить вручную (${when(t.planned_at)}) — «Пакет» в очереди. Правки здесь попадут в пакет.`,
     scheduled: `🕓 В очереди на ${when(t.planned_at)}. Правки сохранятся — пост останется в очереди.`,
     failed: `❌ Не вышло: ${esc(t.error || '')}. Поправьте и снова «в очередь».`,
     cancelled: 'Отменено.',
