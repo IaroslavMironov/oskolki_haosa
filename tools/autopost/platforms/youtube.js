@@ -73,7 +73,9 @@ async function token(acc) {
   }
 }
 
-async function publish({ account: acc, files: [file], caption, title, progress, uploaded = () => {}, private: priv = false, cover = {} }) {
+const link = (id, format) => (format === 'video' ? `https://youtu.be/${id}` : `https://youtube.com/shorts/${id}`);
+
+async function publish({ account: acc, format = 'short', files: [file], caption, title, progress, uploaded = () => {}, private: priv = false, cover = {} }) {
   const access = await token(acc);
   const tags = hashtags(caption).slice(0, 15);
   const wantCover = !!(cover.image || cover.sec != null);
@@ -93,13 +95,13 @@ async function publish({ account: acc, files: [file], caption, title, progress, 
   if (!session) throw notSent('YouTube не дал адрес загрузки');
   progress(`загружаю ${(size / 1048576).toFixed(1)} МБ`);
   // ponytail: одним запросом, без докачки (308/Range) — ролики по 10–30 МБ; докачку — если связь с Google начнёт рваться.
-  const { body: video } = await call(session, { method: 'PUT', body: await openAsBlob(file), headers: { 'content-type': 'video/mp4' } }, { timeout: 15 * 60_000 });
-  const url = `https://youtube.com/shorts/${video.id}`;
+  const { body: video } = await call(session, { method: 'PUT', body: await openAsBlob(file), headers: { 'content-type': 'video/mp4' } }, { timeout: 60 * 60_000 }); // полное видео — 200+ МБ через прокси
+  const url = link(video.id, format);
   uploaded({ id: video.id, url }); // ролик уже на YouTube — запомнить сразу: упадёт процесс, ссылка останется, повторной загрузки не будет
   if (!wantCover) return { id: video.id, url, note: '' };
   // Ролик уже на YouTube: дальше никаких notSent — иначе публикатор загрузил бы его второй раз.
   try {
-    await finish({ access, id: video.id, file, cover, progress, priv });
+    await finish({ access, id: video.id, file, cover, progress, priv, format });
     return { id: video.id, url, note: 'обложка поставлена' };
   } catch (e) {
     return { id: video.id, url, pending: true, coverPending: true, permanent: !!e.permanent,
@@ -117,7 +119,7 @@ const status = (priv) => ({ privacyStatus: priv ? 'private' : 'public', selfDecl
  * Не вышло — бросаем ошибку: ролик остаётся скрытым, publish.js повторит через finish.
  * Нужны «расширенные функции» канала (подтверждённый телефон), иначе YouTube отвечает 403.
  */
-async function finish({ access, account: acc, target, files, id = target?.remote_id, file = files?.[0], cover, progress = () => {}, priv = false }) {
+async function finish({ access, account: acc, target, files, id = target?.remote_id, file = files?.[0], cover, progress = () => {}, priv = false, format = target?.format }) {
   access ||= await token(acc);
   const img = await coverFile(file, cover);
   for (let i = 0; ; i++) {
@@ -145,7 +147,7 @@ async function finish({ access, account: acc, target, files, id = target?.remote
   progress('открываю ролик');
   await call('https://www.googleapis.com/youtube/v3/videos?part=status', { method: 'PUT', headers: { authorization: `Bearer ${access}`, 'content-type': 'application/json' },
     body: JSON.stringify({ id, status: status(false) }) }, { safe: true });
-  return { url: `https://youtube.com/shorts/${id}` };
+  return { url: link(id, format) };
 }
 
 async function stats({ target, account: acc }) {
@@ -214,6 +216,9 @@ export default {
   formats: {
     short: { title: 'Shorts', auto: true, comment: 'auto', cover: ['frame', 'image'], caption: 'auto', manual: ['Скачать ролик', 'YouTube Studio → Создать → Загрузить: название, описание, обложка', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', vertical: true, maxSec: 180, maxCaption: 2400, title: true },
       hint: 'Публикуется сразу публично. Название — до 100 знаков, описание — до ~2400 знаков кириллицы (5000 байт), хэштеги из подписи уходят в теги.' },
+    // Полные видео-караоке песен (16:9, длиной с песню) — обычным видео на канал (8.12)
+    video: { title: 'Видео', auto: true, comment: 'auto', cover: ['frame', 'image'], caption: 'auto', manual: ['Скачать видео', 'YouTube Studio → Создать → Загрузить: название, описание, обложка', 'Опубликовать и нажать «✓ Выложил»'], rules: { media: 'video', maxSec: 3600, maxMB: 400, maxCaption: 2400, title: true },
+      hint: 'Обычное видео на канал, не Shorts: горизонтальное, любой длины до часа, до 400 МБ. С обложкой выходит, когда обложка встала.' },
   },
 };
 

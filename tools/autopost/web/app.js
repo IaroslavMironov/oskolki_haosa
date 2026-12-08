@@ -69,6 +69,7 @@ function render() {
   if (tab === 'queue') renderQueue();
   if (tab === 'accounts') renderAccounts();
   if (tab === 'log') renderLog();
+  if (tab === 'plan' && render.last !== 'plan') renderPlan().catch((e) => toast(e.message, true));
   // Аналитика — по открытию вкладки (не каждые 5 секунд: цифры меняются раз в час).
   if (tab === 'analytics' && render.last !== 'analytics') renderAnalytics($('#analytics-view'), Object.fromEntries(Object.entries(S.platforms).map(([k, p]) => [k, p.color])), api).catch((e) => toast(e.message, true));
   render.last = tab;
@@ -293,6 +294,25 @@ function renderLog() {
   const titles = Object.fromEntries(S.posts.map((p) => [p.id, p.title]));
   $('#log-list').innerHTML = S.events.map((e) => `<li class="lv-${e.level}"><time>${esc(day(e.at))}, ${time(e.at)}</time>
     ${e.actor ? `<b class="who">${esc(e.actor)}</b> ` : ''}${e.post_id && titles[e.post_id] ? `<a href="#" data-edit="${e.post_id}">${esc(titles[e.post_id])}</a> — ` : ''}${esc(e.text)}</li>`).join('') || '<li class="muted">Пока пусто.</li>';
+}
+
+// ---------- План ----------
+
+const PLAN_ST = { published: '✅ вышло', scheduled: '🕓 в очереди', publishing: '⏳ публикуется', due: '✋ ждёт вас', draft: '📝 черновик', failed: '❌ не вышло' };
+async function renderPlan() {
+  const { items } = await api('GET', '/api/plan');
+  let cur = '', html = '';
+  for (const it of items) {
+    if (dayKey(it.at) !== cur) { if (cur) html += '</ol>'; cur = dayKey(it.at); html += `<h3 class="plan-day">${esc(day(it.at))}</h3><ol class="log">`; }
+    const st = (it.st || '').split(',').filter(Boolean).map((x) => x.split(':')[1]);
+    const status = st.length ? [...new Set(st)].map((s) => PLAN_ST[s] || s).join(' · ') : it.need ? '🛠 нет файла' : '';
+    const places = JSON.parse(it.places).map((p) => { const [pl, f] = p.pf.split('/'); return `<span>${S.platforms[pl] ? chip(pl, f) : esc(p.pf)}${p.at ? ` <span class="muted small">${esc(p.at)}</span>` : ''}</span>`; }).join('');
+    html += `<li><time>${time(it.at)}</time><b>${esc(it.title)}</b> <span class="small">${esc(status)}</span>
+      <div class="plan-pl">${places}</div>
+      ${it.caption ? `<div class="sub muted small">${esc(it.caption.split('\n')[0].slice(0, 140))}</div>` : ''}
+      ${it.need ? `<div class="muted small">🛠 ${esc(it.need)}</div>` : ''}${it.note ? `<div class="muted small">✋ ${esc(it.note)}</div>` : ''}</li>`;
+  }
+  $('#plan-view').innerHTML = html ? `${html}</ol>` : '<p class="muted">План пока не загружен.</p>';
 }
 
 // ---------- Редактор поста ----------

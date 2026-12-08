@@ -234,6 +234,22 @@ test('YouTube по-настоящему: с обложкой грузит скр
   } finally { globalThis.fetch = realFetch; }
 });
 
+test('YouTube: полное видео — обычным видео на канал (ссылка youtu.be), горизонтальное проходит проверку', async () => {
+  const realFetch = globalThis.fetch, seen = [];
+  globalThis.fetch = async (url, o = {}) => {
+    const u = String(url);
+    if (u.includes('resumable')) { seen.push(JSON.parse(o.body).status.privacyStatus); return new Response('{}', { headers: { location: 'https://up/s' } }); }
+    if (u === 'https://up/s') return Response.json({ id: 'W' });
+    seen.push(`лишний запрос ${u}`); return Response.json({});
+  };
+  try {
+    const r = await realYoutube.publish({ account: { secret: { access: 'a', until: Date.now() + 1e6 } }, format: 'video', files: [wide], caption: 'песня', title: 'Т', progress: () => {} });
+    assert.deepEqual(seen, ['public']);
+    assert.equal(r.url, 'https://youtu.be/W');
+  } finally { globalThis.fetch = realFetch; }
+  assert.deepEqual(await problems({ platform: 'youtube', format: 'video', mode: 'auto', post_id: 0 }, { title: 't', media: [rel(wide)], caption: 'ок' }), []);
+});
+
 test('Период аналитики: по умолчанию 30 дней, будущее обрезается, даты меняются местами; публикации — только за период', async () => {
   const { period, analyticsState } = await import('./analytics.js');
   const t = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
@@ -597,4 +613,20 @@ test('Instagram: пробный Reels (отрывки) — Instagram получ�
   assert.equal(sent[0].share_to_feed, 'false', 'пробный — не в сетку профиля');
   assert.equal(sent[1].trial_params, undefined, 'обычный Reels — без пробного режима');
   assert.equal(sent[1].share_to_feed, 'true');
+});
+
+test('план: весь — во вкладку «План», в очередь черновиком — только пункты с файлом', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const f = path.join(process.env.AUTOPOST_DATA, 'test-plan.js');
+  writeFileSync(f, `export const RELEASE = 'тест-план';
+export const PLAN = [
+  { at: '2030-01-01T19:00', title: 'Готовый', media: [${JSON.stringify(rel(clip))}], caption: 'а', to: { 'youtube/short': { title: 'т' }, 'vk/clip': {} } },
+  { at: '2030-01-02T19:00', title: 'Без файла', media: [], need: 'ролик', caption: 'б', to: { 'youtube/video': { title: 'т' } } },
+];`);
+  execFileSync(process.execPath, ['plan.js', f], { cwd: import.meta.dirname, env: { ...process.env, AUTOPOST_DRY: '1' }, stdio: 'pipe' });
+  const plan = (await import('./db.js')).all("select * from plan where release='тест-план' order by at");
+  assert.deepEqual(plan.map((p) => [p.title, p.need]), [['Готовый', null], ['Без файла', 'ролик']]);
+  assert.deepEqual(JSON.parse(plan[0].places).map((p) => [p.pf, p.manual]), [['youtube/short', false], ['vk/clip', true]]);
+  const drafts = (await import('./db.js')).all("select p.title, t.platform, t.status from posts p join targets t on t.post_id=p.id where p.release='тест-план'");
+  assert.deepEqual(drafts.map((d) => d.title), ['Готовый', 'Готовый'], 'без файла — в очередь не попадает');
 });

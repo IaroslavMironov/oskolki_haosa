@@ -256,6 +256,9 @@ async function testPlatform(k, me) {
 
 const ROUTES = [
   ['GET', /^\/api\/state$/, (b, m, me) => state(me)],
+  // План: со вчерашнего дня; у пункта — статусы его публикаций в очереди (по названию поста)
+  ['GET', /^\/api\/plan$/, () => ({ items: all(`select pl.*, (select group_concat(t.platform || '/' || t.format || ':' || t.status) from posts p join targets t on t.post_id=p.id
+    where p.title=pl.title) st from plan pl where pl.at >= ? order by pl.at`, new Date(Date.now() - 86400_000).toISOString()) })],
   ['GET', /^\/api\/analytics$/, async (q) => { const P = period(q); return { ...analyticsState(P), site: await siteState(false, P), vk: await vkCommunity(false, P) }; }],
   ['POST', /^\/api\/music$/, (b, m, me) => saveMusic(b, me.name)],
   ['POST', /^\/api\/analytics\/refresh$/, async (b, m, me) => { await snapshotFollowers(); await collectStats({ force: true }); await siteState(true); await vkCommunity(true); log('цифры обновлены вручную', { by: me.name }); return { ok: true }; }],

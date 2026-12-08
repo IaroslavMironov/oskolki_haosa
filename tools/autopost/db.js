@@ -102,6 +102,9 @@ try {
 for (const col of ['cover_sec real', 'cover_image text', 'comment text']) { try { db.exec(`alter table posts add column ${col}`); } catch { /* уже есть */ } }
 // Задачи после публикации (комментарий, закрепить, опубликовать черновик TikTok): [{ key, title, done, copy?, note? }].
 try { db.exec('alter table targets add column tasks text'); } catch { /* уже есть */ }
+try { db.exec('alter table targets add column oracle integer not null default 0'); } catch { /* уже есть */ } // Ворожея отвечает
+// Контент-план (вкладка «План»): что и когда выходит, отдельно от очереди — в очередь попадает только готовое (Владислав 8.12).
+db.exec('create table if not exists plan (release text not null, at text not null, title text not null, places text not null, caption text, need text, note text)');
 
 export const all = (sql, ...a) => db.prepare(sql).all(...a);
 export const get = (sql, ...a) => db.prepare(sql).get(...a);

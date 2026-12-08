@@ -19,7 +19,6 @@ import { DRY } from './publish.js';
 db.exec(`create table if not exists oracle (
   platform text not null, comment_id text not null, target_id integer, author text, card integer, reply_id text, at text,
   primary key (platform, comment_id))`);
-try { db.exec('alter table targets add column oracle integer not null default 0'); } catch { /* уже есть */ }
 
 const YT_DAILY = 100; // ответ на YouTube стоит 50 единиц из 10 000 бесплатных в сутки; опрос раз в 30 с — ещё ~2 900 на ролик
 // Опрос YouTube стоит 1 единицу на ролик. Раз в 30 с на 5 роликах — 14 400 в сутки: квота кончалась, и вставали цифры
