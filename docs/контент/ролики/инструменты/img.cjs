@@ -5,6 +5,7 @@ const fs = require('fs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * 600));
 const [refs, prompt, out, tag] = process.argv.slice(2);
 const AR = process.env.ASPECT || '9:16'; // соотношение сторон (ASPECT=3:4 — фото для Яндекс Музыки)
+const COUNT = process.env.COUNT || '2'; // картинок за запрос (Владислав 10.12: не больше 2)
 (async () => {
   const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com'));
@@ -38,6 +39,16 @@ const AR = process.env.ASPECT || '9:16'; // соотношение сторон 
     await sleep(1200);
   }
   if (!await page.evaluate((ar) => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes(ar), AR)) throw new Error(`${AR} не выбрался`);
+  // картинок за запрос — 2, а не 4 (Владислав 10.12: ×4 съедает лимит Grok)
+  const cnt = () => page.evaluate(() => document.querySelector('button[aria-label="Количество изображений"]')?.innerText.replace(/\s/g, ''));
+  for (let i = 0; i < 4 && await cnt() !== `×${COUNT}`; i++) {
+    await label('Количество изображений');
+    if (await until((n) => [...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option]')].some((e) => e.innerText.replace(/\s/g, '') === `×${n}`), COUNT, 4)) {
+      await click((n) => [...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option]')].find((e) => e.innerText.replace(/\s/g, '') === `×${n}`), COUNT, `×${COUNT}`);
+    }
+    await sleep(1200);
+  }
+  if (await cnt() !== `×${COUNT}`) throw new Error(`количество ×${COUNT} не выбралось (сейчас ${await cnt()})`);
   await click(() => document.querySelector('[contenteditable=true]'), null, 'поле'); await sleep(500);
   await page.keyboard.sendCharacter(prompt); await sleep(1200);
   if (await page.evaluate(() => document.querySelector('[contenteditable=true]').innerText.length) < 20) throw new Error('запрос не вписался');
@@ -101,11 +112,17 @@ const AR = process.env.ASPECT || '9:16'; // соотношение сторон 
   if (!src) throw new Error('картинка на странице не найдена — ' + page.url());
   if (src.startsWith('data:')) fs.writeFileSync(out, Buffer.from(src.split(',')[1], 'base64'));
   else {
-    const s = await page.createCDPSession();
-    const { cookies } = await s.send('Network.getCookies', { urls: [src] });
-    const r = await fetch(src, { headers: { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; '), 'user-agent': await b.userAgent(), referer: 'https://grok.com/' } });
-    if (!r.ok) throw new Error('скачивание HTTP ' + r.status);
-    fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+    // кнопкой Grok «Скачать» в папку: из node запрос к imagine-public падал «fetch failed», fetch из страницы режет
+    // чужой домен (10.12)
+    const dir = fs.mkdtempSync(require('os').tmpdir() + '/grok-');
+    const s = await b.target().createCDPSession();
+    await s.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
+    await page.evaluate(() => { const c = document.querySelector('button[aria-label="Копировать изображение"]');
+      (c?.parentElement.querySelector('button[aria-label="Скачать"]') || [...document.querySelectorAll('button[aria-label="Скачать"]')].at(-1)).click(); });
+    let f; for (let i = 0; i < 60 && !(f = fs.readdirSync(dir).find((x) => !x.endsWith('.crdownload'))); i++) await sleep(500);
+    await s.send('Browser.setDownloadBehavior', { behavior: 'default' });
+    if (!f) throw new Error('кнопка «Скачать» не дала файл — ' + page.url());
+    fs.copyFileSync(`${dir}/${f}`, out); fs.rmSync(dir, { recursive: true });
   }
   console.log('готово', out, url);
   b.disconnect();

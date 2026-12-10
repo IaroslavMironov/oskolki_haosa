@@ -210,22 +210,31 @@ export async function remindManual() {
   const rows = all(`select * from targets where mode='manual' and status in ('draft','scheduled','due') and reminded_at is null and planned_at <= ?
     order by planned_at limit 10`, now());
   for (const t of rows) {
+    if (t.attempts && Date.now() - Date.parse(t.updated_at) < RETRY_MS) continue; // прошлая попытка упала по сети — ждём
     run('update targets set reminded_at=? where id=?', now(), t.id); // сначала метка — пакет не уйдёт дважды
     const post = parsePost(get('select * from posts where id=?', t.post_id));
     if (Date.now() - Date.parse(t.planned_at) > STALE_HOURS * 3600_000 || /НУЖЕН ФАЙЛ/.test(post.note || '')) continue;
     if (t.status === 'scheduled') move(t.id, ['scheduled'], 'due');
     const p = PLATFORMS[t.platform], f = fmt(t);
-    log(`пора выложить вручную: ${p.title} — пакет в Telegram`, { targetId: t.id, postId: post.id });
+    if (!t.attempts) log(`пора выложить вручную: ${p.title} — пакет в Telegram`, { targetId: t.id, postId: post.id });
     const when = new Date(t.planned_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     // только что и куда — дальше файл, подпись и комментарий, чтобы сразу копировать (Владислав 18.11: без инструкций)
-    await sendPackage({
+    const { lost } = await sendPackage({
       where: `${MARK[t.platform] || '✋'} ${p.title === 'ВКонтакте' ? 'VK' : p.title}${t.platform === 'tiktok' ? '' : ` · ${f.title}`}`, when, title: post.title.replace(/^Ролик:\s*/, ''),
       files: post.media.map(abs), caption: f.caption === 'none' ? '' : captionOf(t, post), comment: f.comment ? post.comment || '' : '', targetId: t.id,
       // ролик можно прислать боту ответом — если пост в очереди (а не черновик) и бот уведомлений = бот канала
       forward: t.platform === 'telegram' && t.status !== 'draft' && account('telegram')?.secret?.token === botToken(),
+      retry: (t.attempts || 0) < RETRIES - 1, // последняя попытка — уже с «⚠️ не дошёл» в бот
+      chats: t.attempts ? lostChats.get(t.id) : null, // повтор — только тем, кому не дошло
     });
+    // сеть моргнула (9.12: пакет TikTok в 10:00 не ушёл, повтора не было) — снимаем метку, повтор через RETRY_MS
+    if (lost.length) { lostChats.set(t.id, lost); run('update targets set reminded_at=null, attempts=coalesce(attempts,0)+1, updated_at=? where id=?', now(), t.id); }
+    else lostChats.delete(t.id);
   }
 }
+const RETRY_MS = 2 * 60_000, RETRIES = 15; // ~полчаса попыток
+// ponytail: в памяти — после перезапуска повтор уйдёт всем чатам (дубль), хранить в базе, если станет мешать
+const lostChats = new Map();
 
 /** Процесс упал посреди отправки: такие публикации нельзя повторять вслепую. Вызывается при старте. */
 export function recoverInterrupted() {

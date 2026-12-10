@@ -154,6 +154,27 @@ function savePost(b, id = null, by = null) {
   return { id };
 }
 
+/**
+ * «Утвердить неделю» (Владислав 10.12: проверяет и утверждает раз в неделю, а не каждый пост): черновики ближайших 7 дней —
+ * утвердить и в очередь. Без файла и с ошибками — остаются черновиками, ошибки возвращаем списком.
+ */
+export async function approveWeek(by) {
+  // прошедшие черновики не трогаем: их время ушло, решает человек
+  const rows = all(`select t.* from targets t join posts p on p.id=t.post_id where t.status='draft' and t.planned_at > ? and t.planned_at < ?
+    and coalesce(p.note,'') not like '%НУЖЕН ФАЙЛ%' order by t.planned_at`, now(), new Date(Date.now() + 7 * 864e5).toISOString());
+  const errors = []; let queued = 0;
+  for (const t of rows) {
+    const p = get('select title, approved_at from posts where id=?', t.post_id);
+    if (!p.approved_at) run('update posts set approved_at=?, approved_by=? where id=?', now(), by, t.post_id);
+    const r = await ACTIONS.schedule(t, {}, by);
+    // не встал в очередь — и утверждение не оставляем
+    if (r.error && !p.approved_at) run('update posts set approved_at=null, approved_by=null where id=?', t.post_id);
+    if (r.error) errors.push(`«${p.title}» · ${PLATFORMS[t.platform].title}: ${r.error}`); else queued++;
+  }
+  log(`утверждена неделя: в очереди ${queued}${errors.length ? `, не встали ${errors.length}` : ''}`, { by, level: errors.length ? 'warn' : 'info' });
+  return { queued, errors };
+}
+
 /* Действия с публикацией. */
 const ACTIONS = {
   // В очередь — только если всё проверено: файлы, подпись, подключение.
@@ -313,6 +334,7 @@ const ROUTES = [
   ['GET', /^\/api\/files$/, async () => ({ files: await Promise.all(listFiles().map(async (f) => ({ path: f, ...(await probe(f)) }))) })],
   ['POST', /^\/api\/posts$/, (b, m, me) => savePost(b, null, me.name)],
   ['PUT', /^\/api\/posts\/(\d+)$/, (b, m, me) => savePost({ ...b, id: +m[1] }, +m[1], me.name)],
+  ['POST', /^\/api\/approve-week$/, (b, m, me) => approveWeek(me.name)],
   ['POST', /^\/api\/posts\/(\d+)\/approve$/, (b, m, me) => {
     const p = get('select title from posts where id=?', +m[1]);
     if (!p) return null;

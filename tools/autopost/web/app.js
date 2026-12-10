@@ -104,10 +104,13 @@ function renderQueue() {
   const releases = [...new Set(S.posts.map((p) => p.release).filter(Boolean))];
   const rows = S.posts.flatMap((p) => p.targets.map((t) => ({ ...t, post: p })));
   const counts = { attention: rows.filter(needsMe).length, approve: rows.filter(toApprove).length };
+  // «Утвердить неделю»: черновики ближайших 7 дней с файлом — утвердить и в очередь одним нажатием (Владислав 10.12)
+  const week = rows.filter((t) => t.status === 'draft' && !/НУЖЕН ФАЙЛ/.test(t.post.note || '') && Date.parse(t.planned_at) > Date.now() && Date.parse(t.planned_at) < Date.now() + 7 * 864e5).length;
   const F = { upcoming: 'Предстоящее', attention: `Требует внимания${counts.attention ? ` · ${counts.attention}` : ''}`,
     ...(counts.approve || filter === 'approve' ? { approve: `На утверждении${counts.approve ? ` · ${counts.approve}` : ''}` } : {}), published: 'Опубликовано', all: 'Всё' };
   $('#filters').innerHTML = Object.entries(F).map(([k, v]) => `<button class="seg ${filter === k ? 'on' : ''} ${k === 'attention' && counts.attention ? 'alert' : ''}" data-filter="${k}">${v}</button>`).join('')
     + `<span class="legend">${Object.keys(LEVEL).map((l) => `${lvl(l)} <span class="muted small">${{ full: 'публикует Глашатай', half: 'загрузит Глашатай, публикуете вы', manual: 'публикуете вы, Глашатай напомнит' }[l]}</span>`).join(' ')}</span>`
+    + (week ? `<button class="primary small" data-week="${week}">✓ Утвердить неделю · ${week}</button>` : '')
     + (releases.length ? `<select id="release"><option value="">все релизы</option>${releases.map((r) => `<option ${r === release ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>` : '');
 
   const keep = {
@@ -594,7 +597,7 @@ async function save(queue) {
 // ---------- События ----------
 
 document.addEventListener('click', async (e) => {
-  const d = e.target.closest('[data-act],[data-edit],[data-filter],[data-close],[data-copy],[data-copytext],[data-mark],[data-disconnect],[data-pick],[data-unpick],[data-left],[data-dry],[data-notify-test],[data-tg-link],[data-tg-unlink],[data-pv],[data-pv-more],[data-test],[data-pv-mode],[data-copy-post],[data-man],[data-task-copy],[data-approve]')?.dataset;
+  const d = e.target.closest('[data-act],[data-edit],[data-filter],[data-close],[data-copy],[data-copytext],[data-mark],[data-disconnect],[data-pick],[data-unpick],[data-left],[data-dry],[data-notify-test],[data-tg-link],[data-tg-unlink],[data-pv],[data-pv-more],[data-test],[data-pv-mode],[data-copy-post],[data-man],[data-task-copy],[data-approve],[data-week]')?.dataset;
   if (!d) return;
   try {
     if (d.taskCopy) { await navigator.clipboard.writeText(E.targets[0].tasks.find((x) => x.key === d.taskCopy).copy); toast('Скопировано'); }
@@ -614,6 +617,12 @@ document.addEventListener('click', async (e) => {
     else if (d.pvMode) { PV_MODE = d.pvMode; openPreview(PV, PV.i || 0); }
     else if (d.pv) openPreview(PV, +d.pv);
     else if ('pvMore' in d) { e.preventDefault(); const t = e.target.closest('.pv-text'); t.querySelector('.pv-short').hidden = true; t.querySelector('.pv-full').hidden = false; }
+    else if (d.week) {
+      if (!confirm(`Утвердить и поставить в очередь всё на 7 дней вперёд (${d.week})? Посмотреть каждый пост можно до этого — кнопка «Предпросмотр».`)) return;
+      const r = await api('POST', '/api/approve-week', {});
+      toast(r.errors.length ? `В очереди ${r.queued}; не встали — ${r.errors.join(' · ')}` : `Неделя утверждена: в очереди ${r.queued}`, r.errors.length > 0);
+      await load();
+    }
     else if (d.approve) {
       await api('POST', `/api/posts/${E.id}/approve`, { on: d.approve === '1' });
       toast(d.approve === '1' ? 'Утверждено — теперь можно в очередь' : 'Утверждение снято');

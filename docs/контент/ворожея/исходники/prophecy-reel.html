@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,500&family=Cormorant+Unicase:wght@500;600&family=Spectral:wght@400;500&display=swap" rel="stylesheet">
+<!-- Ролик «Пророчество дня» 1080×1920: три карты, средняя переворачивается на удар, пророчество, «вытяни свою».
+     ?p=<номер пророчества в data.js>&back=<рисунок рубашки 0–4>. Кадр задаёт frame(t) — рендер в prophecy-reel.cjs.
+     Всё в безопасной зоне ролика: y 230–1440, x 60–850. -->
+<style>
+  html, body { margin: 0; background: #06040a; }
+  #f { position: relative; width: 1080px; height: 1920px; overflow: hidden; font-family: 'Cormorant Garamond', serif; color: #f3e2d6; }
+  .bg { position: absolute; inset: -40px; background: url(../../../../vorozheya-art.jpg) 50% 22% / cover; filter: blur(5px) brightness(.42) saturate(.9); }
+  .shade { position: absolute; inset: 0; background: radial-gradient(ellipse 70% 45% at 455px 640px, rgba(60,30,110,.35), transparent 70%),
+    linear-gradient(180deg, rgba(6,4,10,.55), rgba(6,4,10,.15) 30%, rgba(6,4,10,.7) 62%, #06040a 92%); }
+  .kick { position: absolute; left: 60px; width: 790px; text-align: center; font: 500 30px/1 Spectral, serif; letter-spacing: .42em; text-transform: uppercase; color: #d6a35c; }
+  .cards { position: absolute; left: 60px; width: 790px; top: 440px; height: 440px; perspective: 1400px; }
+  .c { position: absolute; top: 0; width: 220px; height: 418px; transform-style: preserve-3d; }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 12px; }
+  .back { background: var(--b) center / 100% 100% no-repeat; box-shadow: 0 24px 50px -14px #000; }
+  .front { transform: rotateY(180deg); display: grid; place-items: center; align-content: center; gap: 26px; color: #3a2312;
+    background: radial-gradient(ellipse at 50% 40%, #eedcb8, #cdb083 70%, #9c7b50); box-shadow: inset 0 0 40px rgba(70,35,10,.5), 0 0 var(--g, 0px) rgba(165,140,255,.7); }
+  .front::before { content: ''; position: absolute; inset: 12px; border: 2px solid rgba(70,35,10,.45); border-radius: 8px; }
+  .front svg { width: 46%; opacity: .6; }
+  .front b { font: 600 40px/1.05 'Cormorant Unicase', serif; letter-spacing: .05em; padding: 0 14px; text-align: center; }
+  /* текст — столбиком: длинная строка переносится и не наезжает на следующую; низ — не ниже 1440 */
+  .txt { position: absolute; left: 90px; width: 730px; top: 985px; display: flex; flex-direction: column; gap: 34px; }
+  .q { text-align: center; font: italic 500 62px/1.18 'Cormorant Garamond', serif; color: #f3e9ff;
+    text-shadow: 0 0 30px rgba(201,168,255,.55), 0 2px 6px #000; }
+  .cta { margin-top: 10px; text-align: center; }
+  .cta div:first-child { font: 500 30px/1 Spectral, serif; letter-spacing: .3em; text-transform: uppercase; }
+  .cta div:last-child { margin-top: 22px; font: 500 30px/1 Spectral, serif; letter-spacing: .36em; text-shadow: 0 0 16px rgba(255,45,149,.6); }
+</style></head>
+<body><div id="f">
+  <div class="bg" id="bg"></div><div class="shade"></div>
+  <div class="kick" style="top:300px">Пророчество дня</div>
+  <div class="cards" id="cards"></div>
+  <div class="txt"><div class="q" id="q1"></div><div class="q" id="q2"></div>
+  <div class="cta" id="cta"><div>Вытяни свою карту</div><div>OSKOLKIHAOSA.RU</div></div></div>
+</div>
+<script src="../../../../data.js"></script>
+<script>
+const q = new URLSearchParams(location.search), P = CODEX.prophecies[+q.get('p') || 0], b0 = +q.get('back') || 0;
+const eye = '<svg viewBox="0 0 64 64"><path d="M4 32 C16 14 48 14 60 32 C48 50 16 50 4 32 Z" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="32" cy="32" r="9" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>';
+// пророчество — два предложения на две строки (вторая появляется позже)
+const [s1, s2 = ''] = P.text.match(/[^.!?]+[.!?]+/g).map(s => s.trim());
+document.getElementById('q1').textContent = s1; document.getElementById('q2').textContent = s2;
+document.getElementById('cards').innerHTML = [0, 1, 2].map(i => `<div class="c" id="c${i}" style="--b:url(../../../../opt/card-back-${(b0 + i * 2) % 5}.webp)">
+  <div class="face back"></div><div class="face front">${eye}<b>${i === 1 ? P.card : ''}</b></div></div>`).join('');
+const X = [55, 285, 515]; // левый край карт внутри .cards (ширина 790)
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = x => (x = cl(x), x < .5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
+const span = (t, a, b) => ease((t - a) / (b - a));
+// тайминг: удар барабанов — 1.25 с (переворот), строки — 2.4 и 4.0, призыв — 7.2, с 10.3 всё возвращается к первому кадру (петля)
+const FLIP = 1.25, BACK = 10.4, END = 11.8;
+window.frame = t => {
+  document.getElementById('bg').style.transform = `scale(${1.04 + 0.05 * t / END})`;
+  const up = span(t, 0, FLIP) * (1 - span(t, BACK, BACK + 0.9));                 // средняя карта приподнимается
+  const flip = span(t, FLIP, FLIP + 0.75) * (1 - span(t, BACK, BACK + 0.8));      // и переворачивается
+  for (let i = 0; i < 3; i++) {
+    const c = document.getElementById('c' + i), bob = Math.sin((t / 3.2 + i * 0.33) * Math.PI * 2) * 8;
+    if (i === 1) c.style.transform = `translate(${X[i]}px, ${bob * (1 - flip) - 30 * up}px) scale(${1 + 0.2 * flip}) rotateY(${180 * flip}deg)`;
+    else c.style.transform = `translate(${X[i] + (i ? 30 : -30) * flip}px, ${bob + 20 * flip}px) rotate(${(i ? 7 : -7) * (1 + flip)}deg) scale(${1 - 0.1 * flip})`;
+    if (i !== 1) c.style.opacity = 1 - 0.75 * flip;
+  }
+  document.querySelector('#c1 .front').style.setProperty('--g', `${90 * flip}px`);
+  const out = 1 - span(t, BACK - 0.2, BACK + 0.4);
+  const fadeIn = (el, a) => { const k = span(t, a, a + 0.7); el.style.opacity = k * out; el.style.transform = `translateY(${16 * (1 - k)}px)`; };
+  fadeIn(document.getElementById('q1'), 2.4); fadeIn(document.getElementById('q2'), 4.0); fadeIn(document.getElementById('cta'), 7.2);
+};
+frame(0);
+</script></body></html>

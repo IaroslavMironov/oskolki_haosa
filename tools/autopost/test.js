@@ -371,6 +371,71 @@ test('ручные (VK, TikTok): в срок — пакет в бота один
   assert.equal(T(later).reminded_at, null, 'будущее не трогаем');
 });
 
+test('пакет не ушёл из-за сети (9.12: прокси моргнул в 10:00) — Глашатай повторяет через 2 минуты, а не молчит', async () => {
+  const { remindManual } = await import('./publish.js');
+  const { saveSetting } = await import('./secrets.js');
+  saveSetting('TG_BOT_TOKEN', '1:x'); saveSetting('TG_CHAT_ID', '777');
+  const pid = Number(run("insert into posts (title, kind, caption, media) values ('сеть','text','подпись','[]')").lastInsertRowid);
+  const id = Number(run("insert into targets (post_id, platform, format, planned_at, mode, status) values (?, 'tiktok', 'draft', ?, 'manual', 'draft')", pid, now()).lastInsertRowid);
+  const R = () => get('select reminded_at, attempts from targets where id=?', id);
+  const real = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new TypeError('fetch failed'); };
+  try {
+    await remindManual();
+    assert.equal(R().reminded_at, null, 'не отмечен отправленным'); assert.equal(R().attempts, 1);
+    calls = 0; await remindManual();
+    assert.equal(calls, 0, 'сразу не долбим — ждём 2 минуты');
+    run('update targets set updated_at=? where id=?', new Date(Date.now() - 3 * 60e3).toISOString(), id);
+    globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, result: { message_id: 5 } }));
+    await remindManual();
+    assert.ok(R().reminded_at, 'со второй попытки ушёл');
+  } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); }
+});
+
+test('повтор пакета — только в чат, куда не дошло; ошибка не сети (файл пропал) — не повторяется', async () => {
+  const { remindManual } = await import('./publish.js');
+  const { saveSetting } = await import('./secrets.js');
+  saveSetting('TG_BOT_TOKEN', '1:x'); saveSetting('TG_CHAT_ID', '777');
+  run("update users set tg_chat_id=null"); run("insert into users (login, name, pass, tg_chat_id) values ('chat555', 'Чат', 'x', '555')");
+  const mk = (media) => { const pid = Number(run("insert into posts (title, kind, caption, media) values ('два чата','text','подпись',?)", JSON.stringify(media)).lastInsertRowid);
+    return Number(run("insert into targets (post_id, platform, format, planned_at, mode, status) values (?, 'tiktok', 'draft', ?, 'manual', 'draft')", pid, now()).lastInsertRowid); };
+  const real = globalThis.fetch; const to = [];
+  const ok = () => new Response(JSON.stringify({ ok: true, result: { message_id: 5 } }));
+  try {
+    const id = mk([]);
+    globalThis.fetch = async (u, o) => { const c = JSON.parse(o.body).chat_id; to.push(c); if (c === '777') throw new TypeError('fetch failed'); return ok(); };
+    await remindManual();
+    assert.equal(T(id).attempts, 1);
+    run('update targets set updated_at=? where id=?', new Date(Date.now() - 3 * 60e3).toISOString(), id);
+    to.length = 0; globalThis.fetch = async (u, o) => { to.push(JSON.parse(o.body).chat_id); return ok(); };
+    await remindManual();
+    assert.deepEqual([...new Set(to)], ['777'], 'в 555 уже дошло — второй раз не шлём');
+    assert.deepEqual(JSON.parse(T(id).tg_msgs).map(([c]) => c).sort(), ['555', '777'], 'кнопки «✓ Выложил» в обоих чатах');
+    const gone = mk(['media/нет-такого-файла.mp4']);
+    await remindManual();
+    assert.ok(T(gone).reminded_at, 'файла нет — не сеть, повтора не ждём'); assert.ok(!T(gone).attempts);
+  } finally { globalThis.fetch = real; saveSetting('TG_BOT_TOKEN', ''); saveSetting('TG_CHAT_ID', ''); run("delete from users where login='chat555'"); }
+});
+
+test('«Утвердить неделю»: черновики ближайших 7 дней — утверждены и в очереди; без файла, дальше недели и с ошибкой — остаются черновиками', async () => {
+  const { approveWeek } = await import('./server.js');
+  saveAccount('telegram', { title: 'канал', secret: { token: '1:x', chat: '-100', username: 'oskolki' } });
+  const mk = (title, days, note = '', file = rel(clip)) => {
+    const pid = Number(run('insert into posts (title, kind, caption, media, note) values (?,?,?,?,?)', title, 'video', 'подпись', JSON.stringify([file]), note).lastInsertRowid);
+    return Number(run("insert into targets (post_id, platform, format, planned_at, status) values (?, 'telegram', 'post', ?, 'draft')", pid, new Date(Date.now() + days * 864e5).toISOString()).lastInsertRowid);
+  };
+  run("update targets set status='cancelled' where status='draft'"); // черновики других тестов не мешают счёту
+  const ok = mk('неделя', 3), far = mk('дальше', 9), nofile = mk('без файла', 2, 'НУЖЕН ФАЙЛ: ролик'), bad = mk('файл пропал', 1, '', 'нет-такого.mp4'), past = mk('прошёл', -1);
+  const r = await approveWeek('Владислав');
+  assert.equal(T(past).status, 'draft', 'прошедший черновик не трогаем');
+  assert.equal(T(ok).status, 'scheduled'); assert.ok(get('select approved_at from posts where id=?', T(ok).post_id).approved_at);
+  assert.equal(T(far).status, 'draft'); assert.equal(get('select approved_at from posts where id=?', T(far).post_id).approved_at, null);
+  assert.equal(T(nofile).status, 'draft');
+  assert.equal(T(bad).status, 'draft'); assert.ok(r.errors.some((e) => /файл пропал/.test(e)), 'ошибка названа');
+  assert.equal(get('select approved_at from posts where id=?', T(bad).post_id).approved_at, null, 'не встал в очередь — не утверждён');
+  assert.equal(r.queued, 1);
+});
+
 test('Telegram: файл тяжелее 50 МБ — не ошибка, а пакет в бот со ссылкой на полный файл; лёгкий уходит как был', async () => {
   const { remindManual } = await import('./publish.js');
   const { saveSetting } = await import('./secrets.js');

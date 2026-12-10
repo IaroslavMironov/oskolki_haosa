@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600&family=Spectral:wght@500&display=swap" rel="stylesheet">
+<!-- Вертикальный ролик-припев из картинок полного видео: кадры по строкам (смена — на долю перед словом), слова
+     загораются, как спеты, цветом героя. Конфиг — window.CFG (его ставит chorus.cjs). Безопасная зона: y 230–1440, x 60–850. -->
+<style>
+  html, body { margin: 0; background: #000; }
+  #f { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #07060a; }
+  #shots { position: absolute; inset: 0; z-index: 0; } /* свой слой: z-index кадров не перекрывает титры */
+  .shot { position: absolute; inset: 0; background-size: cover; background-repeat: no-repeat; will-change: transform, opacity; }
+  .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7,6,10,.55) 0%, rgba(7,6,10,0) 22%, rgba(7,6,10,0) 46%, rgba(7,6,10,.78) 58%, rgba(7,6,10,.9) 74%, rgba(7,6,10,.65) 100%); }
+  .tag { position: absolute; top: 250px; left: 60px; width: 790px; text-align: center; font: 500 26px/1 Spectral, serif; letter-spacing: .26em; white-space: nowrap; text-transform: uppercase; color: #f3e2d6; opacity: .85; text-shadow: 0 2px 8px #000; }
+  .line { position: absolute; left: 70px; width: 770px; text-align: center; font: 600 76px/1.12 'Cormorant Garamond', serif; color: rgba(243,233,255,.38); text-shadow: 0 2px 10px #000; }
+  .line i { font-style: normal; }
+  .line i.on { color: #fff6ee; text-shadow: 0 0 26px var(--aura), 0 0 6px var(--aura), 0 2px 10px #000; }
+</style></head>
+<body><div id="f"><div id="shots"></div><div class="shade"></div><div class="tag" id="tag"></div><div id="lines"></div></div>
+<script>
+const C = window.CFG, F = document.getElementById('f');
+F.style.setProperty('--aura', C.aura);
+document.getElementById('tag').textContent = `Осколки хаоса · ${C.name}`;
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = x => (x = cl(x), x * x * (3 - 2 * x));
+// кадры: [время в песне, картинка, фокус x, фокус y]; длительность — до следующего; наплыв 0.35 с перед сменой
+const shots = C.shots.map(([t, img, fx = .5, fy = .4], i, a) => ({ t, t1: a[i + 1]?.[0] ?? C.t1 + 1, img, fx, fy, el: Object.assign(document.createElement('div'), { className: 'shot' }) }));
+for (const s of shots) { s.el.style.backgroundImage = `url("${C.dir}${s.img}")`; s.el.style.backgroundPosition = `${s.fx * 100}% ${s.fy * 100}%`; document.getElementById('shots').append(s.el); }
+// строки: две на экране — текущая крупно, следующая под ней появляется к своему началу
+const lines = C.lines.map(l => { const el = document.createElement('div'); el.className = 'line';
+  el.innerHTML = l.words.map(w => `<i>${w.w}</i>`).join(' '); document.getElementById('lines').append(el); return { ...l, el, ws: [...el.children] }; });
+window.frame = s => { // s — время в песне
+  for (const [i, x] of shots.entries()) {
+    const k = (s - x.t) / (x.t1 - x.t), fin = i ? ease((s - x.t + .35) / .35) : 1;
+    x.el.style.opacity = s < x.t - .35 || s > x.t1 + .4 ? 0 : fin;
+    x.el.style.zIndex = i;
+    x.el.style.transform = `scale(${1.06 + .07 * cl(k, 0, 1.2)}) translateY(${-12 * cl(k, 0, 1.2)}px)`;
+  }
+  // текущая строка — последняя начавшаяся; держится до начала следующей (или до конца ролика)
+  let cur = -1; lines.forEach((l, i) => { if (s >= l.a - .25) cur = i; });
+  lines.forEach((l, i) => {
+    const show = i === cur ? ease((s - (l.a - .25)) / .3) * (1 - ease((s - (C.t1 - .9)) / .8)) : 0;
+    l.el.style.opacity = show; l.el.style.top = `${C.textY}px`; l.el.style.transform = `translateY(${(1 - show) * 18}px)`;
+    l.ws.forEach((el, j) => el.classList.toggle('on', s >= l.words[j].a - .03));
+  });
+  document.getElementById('tag').style.opacity = .85 * (1 - ease((s - (C.t1 - .9)) / .8));
+};
+window.frame(C.t0);
+</script></body></html>

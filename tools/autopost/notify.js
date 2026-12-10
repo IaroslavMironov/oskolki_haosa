@@ -26,7 +26,7 @@ async function tg(method, body, timeout = 15_000) {
   const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) });
   const j = await r.json();
-  if (!j.ok) throw new Error(j.description || `HTTP ${r.status}`);
+  if (!j.ok) throw Object.assign(new Error(j.description || `HTTP ${r.status}`), { api: true });
   return j.result;
 }
 
@@ -44,7 +44,7 @@ async function tgFile(method, fields, field, file, timeout = 5 * 60_000) {
   body.append(field, await openAsBlob(file, { type: mime(file) }), path.basename(file));
   const r = await fetch(`https://api.telegram.org/bot${botToken()}/${method}`, { method: 'POST', body, signal: AbortSignal.timeout(timeout) });
   const j = await r.json();
-  if (!j.ok) throw new Error(j.description || `HTTP ${r.status}`);
+  if (!j.ok) throw Object.assign(new Error(j.description || `HTTP ${r.status}`), { api: true });
   return j.result;
 }
 
@@ -84,7 +84,7 @@ async function linkFor(f) {
   }
 }
 
-export async function sendPackage({ where, when, title, files = [], caption = '', comment = '', targetId = null, forward = false }) {
+export async function sendPackage({ where, when, title, files = [], caption = '', comment = '', targetId = null, forward = false, retry = false, chats = null }) {
   const kb = targetId ? { inline_keyboard: [[{ text: '✓ Выложил', callback_data: `mark:${targetId}`, style: 'success' }]] } : null;
   const tag = `<b>${esc(where)}</b>`, head = `━━━━━━━━━━━━━━━━\n${tag} · ${esc(when)}\n${esc(title)}`;
   const texts = [caption && ['📝 подпись', caption], comment && ['💬 комментарий', comment]].filter(Boolean);
@@ -96,7 +96,8 @@ export async function sendPackage({ where, when, title, files = [], caption = ''
   const hint = forward && big.size === 1 && files.length === 1 && isVideo(files[0]) ? '\n\n↩️ Можно не выкладывать руками: ответьте на это сообщение роликом — выложу в канал сам, с подписью и кнопками «слушать».' : '';
   const btn = (isLast) => (kb && isLast && !hint ? { reply_markup: kb } : {});
   const sent = []; // сообщения с кнопкой
-  for (const c of chatsAll()) {
+  const lost = []; // чаты, куда не дошло из-за сети, — повторит remindManual только им (chats)
+  for (const c of chats || chatsAll()) {
     try {
       let m;
       if (!oneVideo) m = await tg('sendMessage', { chat_id: c, text: head, ...html, ...btn(!files.length && !texts.length) });
@@ -114,11 +115,16 @@ export async function sendPackage({ where, when, title, files = [], caption = ''
       if (kb && m?.message_id) sent.push([c, m.message_id]); // кнопка всегда под последним сообщением пакета
     } catch (e) {
       console.warn('telegram (пакет):', e.message);
+      // повторяем только сбой сети (fetch failed, таймаут), а не ответ Telegram или пропавший файл
+      if (retry && !e.api && (/fetch failed/.test(e.message) || ['TimeoutError', 'AbortError'].includes(e.name) || e.cause?.code)) { lost.push(c); continue; }
       // пакет не дошёл — говорим об этом, а не молчим (1.12: клип 93 МБ не ушёл, никто не узнал)
       await tg('sendMessage', { chat_id: c, text: `⚠️ Пакет «${title}» (${where}) не дошёл целиком: ${e.message}. Файлы и подпись — в кабинете.` }).catch(() => {});
     }
   }
-  if (targetId && sent.length) run('update targets set tg_msgs=? where id=?', JSON.stringify(sent), targetId);
+  // повтор — дописываем к кнопкам из прошлой попытки, а не затираем их
+  const before = chats && targetId ? JSON.parse(get('select tg_msgs from targets where id=?', targetId)?.tg_msgs || '[]').filter(([c]) => !chats.includes(c)) : [];
+  if (targetId && sent.length) run('update targets set tg_msgs=? where id=?', JSON.stringify([...before, ...sent]), targetId);
+  return { lost };
 }
 
 /** Всем, кто подключил уведомления (+ общий чат TG_CHAT_ID, если задан). strict — для кнопки «Проверить»: ошибки наружу. */
