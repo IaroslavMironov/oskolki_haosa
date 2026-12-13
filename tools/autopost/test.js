@@ -234,6 +234,22 @@ test('YouTube по-настоящему: с обложкой грузит скр
   } finally { globalThis.fetch = realFetch; }
 });
 
+test('YouTube: открывая ролик после обложки, не сбрасывает встраивание и счётчик лайков', async () => {
+  // videos.update заменяет status целиком: без embeddable/publicStatsViewable YouTube ставит false («Бойня» 12.12 не встраивалась)
+  const realFetch = globalThis.fetch; let put;
+  globalThis.fetch = async (url, o = {}) => {
+    const u = String(url);
+    if (u.includes('processingDetails')) return Response.json({ items: [{ processingDetails: { processingStatus: 'succeeded' } }] });
+    if (u.includes('part=status')) { put = JSON.parse(o.body).status; return Response.json({}); }
+    return Response.json({});
+  };
+  try {
+    await realYoutube.finish({ access: 'a', id: 'V', file: clip, cover: { sec: 1 }, format: 'video' });
+    assert.equal(put.privacyStatus, 'public');
+    assert.equal(put.embeddable, true); assert.equal(put.publicStatsViewable, true); assert.equal(put.selfDeclaredMadeForKids, false);
+  } finally { globalThis.fetch = realFetch; }
+});
+
 test('YouTube: полное видео — обычным видео на канал (ссылка youtu.be), горизонтальное проходит проверку', async () => {
   const realFetch = globalThis.fetch, seen = [];
   globalThis.fetch = async (url, o = {}) => {

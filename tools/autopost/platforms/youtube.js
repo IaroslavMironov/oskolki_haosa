@@ -109,7 +109,8 @@ async function publish({ account: acc, format = 'short', files: [file], caption,
   }
 }
 
-const status = (priv) => ({ privacyStatus: priv ? 'private' : 'public', selfDeclaredMadeForKids: false,
+// videos.update заменяет status целиком: что не передали — YouTube выключает (12.12 «Бойня» вышла без встраивания и счётчика лайков)
+const status = (priv) => ({ privacyStatus: priv ? 'private' : 'public', selfDeclaredMadeForKids: false, embeddable: true, publicStatsViewable: true, license: 'youtube',
   // Музыка и ролики группы сделаны нейросетями — честная пометка «изменённый/синтетический контент».
   containsSyntheticMedia: process.env.YT_SYNTHETIC !== '0' });
 
