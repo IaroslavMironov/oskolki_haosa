@@ -329,13 +329,22 @@ test('VK: ручной пост находится на стене по врем
   } finally { globalThis.fetch = real; }
 });
 
-test('Telegram: кнопки «слушать» ведут на последнюю вышедшую песню сайта, до её выхода — на артиста', async () => {
+test('Telegram: кнопки «слушать» — на песню из подписи, иначе на последнюю вышедшую, до её выхода — на артиста', async () => {
   const { listenButtons } = await import('./platforms/telegram.js');
   const urls = (kb) => kb.inline_keyboard[0].map((b) => b.url);
   assert.deepEqual(urls(listenButtons(Date.parse('2026-11-10T00:00:00+03:00'))), ['https://vk.ru/artist/140998448072937514', 'https://music.yandex.ru/artist/25736211']);
   const after = listenButtons(Date.parse('2026-11-19T00:00:00+03:00'));
   assert.deepEqual(urls(after), ['https://vk.ru/audio-2001896757_156896757', 'https://music.yandex.ru/album/44980597/track/158332125']);
   assert.deepEqual(after.inline_keyboard[0].map((b) => b.style), ['primary', 'success']);
+  // пост про песню — кнопки на неё, а не на последний релиз
+  assert.deepEqual(urls(listenButtons(Date.parse('2026-12-12T19:00:00+03:00'), 'Сегодня — «Багровая бойня» целиком')),
+    ['https://vk.ru/audio-2001896757_148758700', 'https://music.yandex.ru/album/41566411/track/150220946']);
+  // полное видео песни уже вышло на YouTube — второй ряд: кнопка на него
+  const pid = Number(run("insert into posts (title, kind, caption, media) values ('YouTube: «Багровая бойня» — песня целиком с текстом', 'video', '', '[]')").lastInsertRowid);
+  run("insert into targets (post_id, platform, format, planned_at, status, url, published_at) values (?, 'youtube', 'video', ?, 'published', 'https://youtu.be/abc', ?)", pid, now(), now());
+  const kb = listenButtons(Date.now(), 'Сегодня — «Багровая бойня» целиком');
+  assert.deepEqual(kb.inline_keyboard[1].map((b) => b.url), ['https://youtu.be/abc']);
+  assert.equal(listenButtons(Date.now(), 'про «Рыжий мех»').inline_keyboard.length, 1);
 });
 
 test('Ворожея отвечает: на слово «расклад» — случайная карта', async () => {

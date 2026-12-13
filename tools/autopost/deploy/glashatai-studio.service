@@ -1,0 +1,22 @@
+# VK Студия → «Аналитика» Глашатая раз в сутки (таймер glashatai-studio.timer). Свой Chrome без окна, вход ВКонтакте —
+# в профиле /var/lib/glashatai/vk-chrome (один раз по QR, 11.12). Не вышло — сообщение в бот. Соседи важнее: свои лимиты.
+[Unit]
+Description=Глашатай: цифры VK Студии
+
+[Service]
+Type=oneshot
+User=glashatai
+WorkingDirectory=/opt/glashatai/repo/tools/autopost
+EnvironmentFile=/etc/glashatai.env
+Environment=HOME=/var/lib/glashatai AUTOPOST_DATA=/var/lib/glashatai PATH=/opt/glashatai/node/bin:/usr/bin:/bin
+Environment=VK_CHROME=/opt/glashatai/chrome/chrome-headless-shell-linux64/chrome-headless-shell VK_PROFILE=/var/lib/glashatai/vk-chrome
+ExecStart=/bin/sh -c 'node --no-warnings ../vk-studio.js > /var/lib/glashatai/studio.json && node --no-warnings studio-import.js < /var/lib/glashatai/studio.json || node --no-warnings -e "import(\"./notify.js\").then((m) => m.notify(\"⚠️ VK Студия: цифры не собрались — скорее всего, слетел вход ВКонтакте на сервере. Скажите Claude: «войди в ВК на сервере».\"))"'
+TimeoutStartSec=15min
+MemoryMax=700M
+CPUQuota=50%
+Nice=10
+OOMScoreAdjust=600
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/glashatai
+PrivateTmp=true

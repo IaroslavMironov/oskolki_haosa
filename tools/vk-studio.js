@@ -8,6 +8,10 @@
  *   ssh <хост> '… node studio-import.js' < снимок.json    — отдать Глашатаю (команда — в CLAUDE.local.md)
  *
  * Окно не выводим вперёд: фокус и ширину страницы подменяем через CDP.
+ *
+ * На сервере (11.12: вход живёт там, ноутбук не нужен) — свой Chrome без окна: VK_CHROME — путь к chrome-headless-shell,
+ * VK_PROFILE — папка профиля со входом. Вход — один раз: VK_LOGIN_SHOT=<файл.png> — снимок экрана входа, ждём, пока отсканируют (и код в <файл>.code).
+ * Сбор раз в сутки — служба glashatai-studio (deploy/), снимок сразу в базу Глашатая.
  */
 import puppeteer from 'puppeteer-core';
 
@@ -19,8 +23,14 @@ const top = (b) => (b?.items || []).map((x) => ({ name: x.title, n: x.listens })
 const sources = (b) => (b?.segments || []).filter((s) => s.percent > 0).map((s) => ({ name: s.label, percent: s.percent }));
 const byName = (pts = []) => { const o = {}; for (const p of pts) (o[p.name] ||= {})[day(p.timestamp)] = p.value; return o; };
 
-const browser = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+const SERVER = !!process.env.VK_CHROME;
+const browser = SERVER
+  ? await puppeteer.launch({ executablePath: process.env.VK_CHROME, userDataDir: process.env.VK_PROFILE, headless: true, defaultViewport: { width: 1512, height: 950 },
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--lang=ru-RU'] }) // песочнице Chrome нужны пространства имён, на Ubuntu 24.04 они закрыты; открываем только VK
+  : await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
 const page = (await browser.pages()).find((p) => /vk\.(com|ru)/.test(p.url())) || await browser.newPage();
+// сборка для серверов представляется «HeadlessChrome» — ВКонтакте видит обычный Chrome
+if (SERVER) await page.setUserAgent((await browser.userAgent()).replace('HeadlessChrome', 'Chrome'));
 const cdp = await page.createCDPSession();
 await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
 await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1512, height: 950, deviceScaleFactor: 0, mobile: false });
@@ -34,23 +44,50 @@ page.on('response', async (r) => {
       for (const [k, v] of Object.entries(resp || {})) if (v?.data) got[k] = v.data;
   } catch { /* не JSON — не наше */ }
 });
-async function open(hash) {
-  got = {};
-  await page.goto(`${BASE}${hash}`);
-  await page.reload({ waitUntil: 'networkidle2' }); // смена только #… не перезагружает данные
-  await new Promise((ok) => setTimeout(ok, 1500));
-  if (/\/login|\?u=2/.test(page.url())) throw new Error('ВКонтакте просит войти заново — войдите в окне Chrome для Grok');
+// need — блок, без которого страница не считается собранной (11.12: «Бойня» на сервере пришла пустой — ждём и перезагружаем)
+async function open(hash, need) {
+  for (let i = 0; i < 3; i++) {
+    got = {};
+    if (!i) await page.goto(`${BASE}${hash}`);
+    await page.reload({ waitUntil: 'networkidle2' }); // смена только #… не перезагружает данные
+    for (let w = 0; w < 10 && !(need ? got[need] : Object.keys(got).length); w++) await new Promise((ok) => setTimeout(ok, 1000));
+    if (!need || got[need] || /\/login|\?u=2/.test(page.url())) break;
+  }
+  if (/\/login|\?u=2/.test(page.url())) throw new Error(SERVER ? 'ВКонтакте просит войти заново — нужен вход на сервере (QR)' : 'ВКонтакте просит войти заново — войдите в окне Chrome для Grok');
   return got;
 }
 
-const ov = await open('/main/overview');
+// Вход на сервере: снимок экрана каждые 5 с, ждём до 10 минут, пока откроется сама Студия. После QR ВКонтакте может
+// спросить код подтверждения — человек пишет его, кладём в <снимок>.code, вписываем в поле и жмём Enter (11.12)
+if (process.env.VK_LOGIN_SHOT) {
+  const shot = process.env.VK_LOGIN_SHOT, codeFile = `${shot}.code`, { existsSync, readFileSync, rmSync } = await import('node:fs');
+  // вошли — ВКонтакте открывает ленту или Студию (по адресу «не вход» нельзя: шаг кода тоже «не вход», 11.12)
+  const inVk = () => /^https:\/\/vk\.(ru|com)\/(feed|studio)/.test(page.url()); // 11.12: после кода — лента
+  await page.goto(`${BASE}/main/overview`, { waitUntil: 'networkidle2' });
+  for (let i = 0; i < 120 && !inVk(); i++) {
+    await page.screenshot({ path: shot }).catch(() => {}); // страница может смениться прямо во время снимка
+    if (existsSync(codeFile)) {
+      const code = readFileSync(codeFile, 'utf8').trim(); rmSync(codeFile);
+      const input = await page.$('input:not([type=hidden]):not([disabled])');
+      if (input) { await input.click(); await page.keyboard.type(code, { delay: 120 }); await page.keyboard.press('Enter'); console.error('код вписан'); }
+      else console.error('поля для кода нет');
+    }
+    await new Promise((ok) => setTimeout(ok, 5000));
+  }
+  const ok = inVk();
+  console.error(ok ? 'вход выполнен' : 'вход не выполнен за 10 минут');
+  await browser.close(); process.exit(ok ? 0 : 1);
+}
+
+const ov = await open('/main/overview', 'artist_window_summary');
 const au = await open('/audience');
-const list = await open('/music/tracks');
+const list = await open('/music/tracks', 'music_tracks');
 if (!ov.artist_window_summary || !list.music_tracks) throw new Error('Студия не отдала цифры — проверьте вход в окне Chrome');
 const s = ov.artist_window_summary;
 const tracks = [];
 for (const t of list.music_tracks.items) {
-  const d = await open(`/music/tracks/${t.id}`);
+  const d = await open(`/music/tracks/${t.id}`, 'track_summary');
+  if (!d.track_summary) console.error(`трек «${t.title}»: Студия не отдала цифры`);
   const ts = d.track_summary || {};
   tracks.push({
     id: t.id, title: t.title, release: t.releaseDate,
@@ -76,4 +113,4 @@ console.log(JSON.stringify({
   activity: byName(au.linear_activity?.points),
   tracks,
 }, null, 1));
-await browser.disconnect();
+await (SERVER ? browser.close() : browser.disconnect());

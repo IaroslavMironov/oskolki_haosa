@@ -18,11 +18,20 @@ async function init() {
   for (const f of ['600 66px "Cormorant Garamond"', 'italic 500 40px "Cormorant Garamond"', '600 120px "Cormorant Unicase"', '500 28px "Cormorant Unicase"', '400 26px Spectral']) await document.fonts.load(f, 'АаБбЁё Летопись QW');
   const names = [...new Set(S.scenes.map(s => s.img).concat(['seal']))];
   await Promise.all(names.map(n => new Promise(r => { const i = new Image(); i.onload = r; i.src = S.dir + n + (n === 'seal' ? '.webp' : '.jpg'); IMG[n] = i; })));
-  for (const n of names) { // размытый фон заранее: на каждом кадре blur дорогой
-    const b = document.createElement('canvas'); b.width = 480; b.height = 270; const x = b.getContext('2d');
-    x.filter = 'blur(14px) brightness(.38) saturate(1.15)'; cover(x, IMG[n], -40, -40, 560, 350, .5, 1); BLUR[n] = b;
-  }
+  for (const n of names) blur(n);
 }
+function blur(n) { // размытый фон заранее: на каждом кадре blur дорогой
+  const b = document.createElement('canvas'); b.width = 480; b.height = 270; const x = b.getContext('2d');
+  x.filter = 'blur(14px) brightness(.38) saturate(1.15)'; cover(x, IMG[n], -40, -40, 560, 350, .5, 1); BLUR[n] = b;
+}
+// сцена-видео (s.vid = { dir, off, fps, n }): кадры S.dir + dir/0001.jpg…, кадр по времени песни (t − off) × fps;
+// перед render(t) — await prep(t) (12.12)
+const VF = {};
+window.prep = t => Promise.all(S.scenes.filter(s => s.vid && t > s.t0 - 1 && t < s.t1 + 1).map(s => {
+  const v = s.vid, f = Math.min(v.n, Math.max(1, 1 + Math.round((t - v.off) * v.fps)));
+  if (VF[s.img] === f) return;
+  return new Promise(r => { const i = new Image(); i.onload = () => { IMG[s.img] = i; VF[s.img] = f; blur(s.img); r(); }; i.src = `${S.dir}${v.dir}/${String(f).padStart(4, '0')}.jpg`; });
+}));
 // картинка «покрывает» прямоугольник; fy — какая часть по высоте видна (0 верх … 1 низ), z — увеличение
 function cover(x, img, rx, ry, rw, rh, fy, z, fx = .5) {
   const s = Math.max(rw / img.width, rh / img.height) * z, w = img.width * s, h = img.height * s;

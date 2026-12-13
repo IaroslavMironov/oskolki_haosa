@@ -41,14 +41,15 @@ const COUNT = process.env.COUNT || '2'; // картинок за запрос (�
   if (!await page.evaluate((ar) => document.querySelector('button[aria-label="Соотношение сторон"]').innerText.includes(ar), AR)) throw new Error(`${AR} не выбрался`);
   // картинок за запрос — 2, а не 4 (Владислав 10.12: ×4 съедает лимит Grok)
   const cnt = () => page.evaluate(() => document.querySelector('button[aria-label="Количество изображений"]')?.innerText.replace(/\s/g, ''));
-  for (let i = 0; i < 4 && await cnt() !== `×${COUNT}`; i++) {
+  // с опорной картинкой кнопки нет — Grok сам решает, сколько вариантов (12.12)
+  for (let i = 0; i < 4 && await cnt() && await cnt() !== `×${COUNT}`; i++) {
     await label('Количество изображений');
     if (await until((n) => [...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option]')].some((e) => e.innerText.replace(/\s/g, '') === `×${n}`), COUNT, 4)) {
       await click((n) => [...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option]')].find((e) => e.innerText.replace(/\s/g, '') === `×${n}`), COUNT, `×${COUNT}`);
     }
     await sleep(1200);
   }
-  if (await cnt() !== `×${COUNT}`) throw new Error(`количество ×${COUNT} не выбралось (сейчас ${await cnt()})`);
+  if (await cnt() && await cnt() !== `×${COUNT}`) throw new Error(`количество ×${COUNT} не выбралось (сейчас ${await cnt()})`);
   await click(() => document.querySelector('[contenteditable=true]'), null, 'поле'); await sleep(500);
   await page.keyboard.sendCharacter(prompt); await sleep(1200);
   if (await page.evaluate(() => document.querySelector('[contenteditable=true]').innerText.length) < 20) throw new Error('запрос не вписался');

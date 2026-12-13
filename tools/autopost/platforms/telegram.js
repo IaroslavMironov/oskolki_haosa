@@ -5,20 +5,27 @@ import { saveAccount } from '../secrets.js';
 import { notSent } from '../publish.js';
 import { readFileSync } from 'node:fs';
 import { isVideo, mime, coverFile, probe, REPO } from '../media.js';
+import { get } from '../db.js';
 
 /*
  * Кнопки «слушать» — под каждым постом канала (решение Владислава 18.11: «всегда с кнопками»), адреса в текст не пишем. Ведут на последнюю вышедшую песню сайта (data.js: песня с release,
  * чья дата уже наступила) — в день нового релиза переключаются сами; вышедшей нет — на страницу артиста. Цветные — Bot API, style.
+ * Пост про песню («Название» в подписи) — кнопки на неё (12.12: пост про «Бойню» вёл на «Ворожею»); её полное видео вышло на YouTube — ещё кнопка на него.
  */
-export function listenButtons(now = Date.now()) {
+export function listenButtons(now = Date.now(), text = '') {
   const w = {};
   new Function('window', readFileSync(path.join(REPO, 'data.js'), 'utf8'))(w);
   const D = Object.values(w)[0];
   const out = Object.entries(D.releases || {}).filter(([, r]) => Date.parse(r.date) <= now).sort((a, b) => Date.parse(b[1].date) - Date.parse(a[1].date));
-  const song = out.length ? D.songs.find((s) => s.release === out[0][0] && (s.links?.vk || s.links?.yandex)) : null;
+  const has = (s) => s.links?.vk || s.links?.yandex;
+  const song = D.songs.find((s) => has(s) && text.includes(`«${s.title}»`)) || (out.length ? D.songs.find((s) => s.release === out[0][0] && has(s)) : null);
   const L = song?.links || D.links || {};
   const row = [L.vk && { text: '▶ VK Музыка', url: L.vk, style: 'primary' }, L.yandex && { text: '▶ Яндекс Музыка', url: L.yandex, style: 'success' }].filter(Boolean);
-  return row.length ? { inline_keyboard: [row] } : null;
+  // полное видео этой песни уже вышло на YouTube — вторым рядом кнопка на него (12.12)
+  const yt = song && get(`select t.url from targets t join posts p on p.id=t.post_id where t.platform='youtube' and t.format='video' and t.status='published'
+    and t.url is not null and p.title like ? order by t.published_at desc limit 1`, `%«${song.title}»%`)?.url;
+  const rows = [row, yt && [{ text: '▶ Смотреть на YouTube', url: yt, style: 'danger' }]].filter((r) => r?.length);
+  return rows.length ? { inline_keyboard: rows } : null;
 }
 
 /*
@@ -68,7 +75,7 @@ const dims = async (f) => { const v = await probe(f); return v.width ? { width: 
 async function publish({ account: acc, files, caption, cover = {} }) {
   const { token, chat, username } = acc.secret;
   const link = (m) => (username ? `https://t.me/${username}/${m.message_id}` : null);
-  const kb = listenButtons();
+  const kb = listenButtons(Date.now(), caption);
   // кнопки — под сообщением с подписью; у альбома их не бывает, поэтому подпись альбома с кнопками идёт отдельным сообщением
   const text = (t) => tg(token, 'sendMessage', { chat_id: chat, text: t, link_preview_options: { is_disabled: false }, ...(kb ? { reply_markup: kb } : {}) });
   let first;
@@ -91,7 +98,7 @@ async function publish({ account: acc, files, caption, cover = {} }) {
 /* Видео, которое человек сам прислал боту (тяжелее 50 МБ — бот загрузить не может): уже лежит в Telegram, шлём по file_id. */
 export async function publishFileId({ account: acc, fileId, video = true, caption = '' }) {
   const { token, chat, username } = acc.secret;
-  const kb = listenButtons(), short = caption.length <= CAPTION;
+  const kb = listenButtons(Date.now(), caption), short = caption.length <= CAPTION;
   const m = await tg(token, video ? 'sendVideo' : 'sendDocument', { chat_id: chat, [video ? 'video' : 'document']: fileId, ...(short && caption ? { caption } : {}),
     ...(short && kb ? { reply_markup: kb } : {}), ...(video ? { supports_streaming: true } : {}) });
   let captionLost = null; // ролик уже в канале — сбой подписи следом не должен вернуть пост в «ждёт» (повтор продублирует ролик)

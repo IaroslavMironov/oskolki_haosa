@@ -35,7 +35,7 @@ fi
 # Поэтому видео сервер забирает сам с GitHub по последнему отправленному коммиту — см. ниже. --delete их не трогает (исключены из передачи).
 rsync -az --delete --no-owner --no-group \
   --exclude '*.mp4' --exclude '*.mov' --exclude '*.mp3' --exclude '*.wav' \
-  --include 'data.js' --include '/*.jpg' --include '/*.png' --include '/*.webp' --include 'docs/***' --include 'tools/' --include 'tools/autopost/***' \
+  --include 'data.js' --include '/*.jpg' --include '/*.png' --include '/*.webp' --include 'docs/***' --include 'tools/' --include 'tools/vk-studio.js' --include 'tools/autopost/***' \
   --exclude 'tools/autopost/data/***' --exclude 'tools/autopost/.env' --exclude '.DS_Store' --exclude '*' \
   ./ "$HOST":/opt/glashatai/repo/
 
@@ -56,9 +56,13 @@ if [ -n "$REMOTE" ]; then
     done"
 fi
 
+# VK Студия раз в сутки — своя служба с таймером (Chrome и библиотека — вне репозитория: /opt/glashatai/chrome, node_modules)
+scp -q tools/autopost/deploy/glashatai-studio.service tools/autopost/deploy/glashatai-studio.timer "$HOST":/etc/systemd/system/
+
 ssh "$HOST" "set -eu
   chmod -R a+rX /opt/glashatai/repo
   systemctl daemon-reload
+  systemctl enable --now glashatai-studio.timer >/dev/null 2>&1 || echo 'таймер VK Студии не включился'
   if [ \"${1:-}\" = \"--install\" ]; then
     ln -sf /etc/nginx/sites-available/glashatai /etc/nginx/sites-enabled/glashatai
     nginx -t && systemctl reload nginx
