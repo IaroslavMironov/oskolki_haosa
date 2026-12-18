@@ -71,6 +71,10 @@ export function preview({ platform, format, account, caption, title, files, when
       ${split ? '<p class="pv-note">Подпись длиннее 1024 знаков: файл уйдёт отдельно, текст — следующим сообщением.</p>' : ''}</div>`;
   }
   if (platform === 'youtube') {
+    // полное видео — горизонтальная карточка, как в ленте YouTube; Shorts — вертикальный экран
+    if (format === 'video') return `<div class="pv-card pv-yt-wide">${video ? media1(video) : ''}
+      <div class="pv-yt"><b>${esc(title || '')}</b><span class="muted small">${esc(name)} · видео · сейчас</span>
+      <div class="pv-text">${clamp(caption, 160, 'ещё')}</div></div></div>`;
     return `${phone({ file: video, name, title: title || '', lines: 1 })}
       <div class="pv-card pv-yt"><b>${esc(title || '')}</b><span class="muted small">${esc(name)} · Shorts · сейчас</span>
       <div class="pv-text">${clamp(caption, 160, 'ещё')}</div></div>`;

@@ -28,7 +28,7 @@ export async function call(url, opts = {}, { safe = false, timeout = 60_000 } = 
   let body;
   try { body = text ? JSON.parse(text) : {}; } catch { body = { raw: text.slice(0, 300) }; }
   if (!res.ok) {
-    const msg = body.error?.message || body.error_description || body.error?.error_msg || body.message || body.raw || `HTTP ${res.status}`;
+    const msg = body.error?.message || body.error_description || body.error?.error_msg || body.message || body.debug_info?.message && `${body.debug_info.type}: ${body.debug_info.message}` || body.raw || `HTTP ${res.status}`;
     const err = new ApiError(`${new URL(url).host}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`, { status: res.status, body, auth: res.status === 401 });
     // 4xx — запрос отклонён, на площадке ничего не появилось. 5xx — сервер мог успеть что-то сделать.
     if (safe || (res.status >= 400 && res.status < 500)) err.notSent = true;

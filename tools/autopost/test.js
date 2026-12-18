@@ -394,6 +394,13 @@ test('ручные (VK, TikTok): в срок — пакет в бота один
   assert.equal(T(b).status, 'due'); assert.ok(T(b).reminded_at);
   assert.ok(T(old).reminded_at, 'старое помечено, но не шлётся');
   assert.equal(T(later).reminded_at, null, 'будущее не трогаем');
+  // 14.12: припев «Трона» перенесли с 13.12 на 14.12 — пакет 13-го уже был, в новое время не пришёл
+  const moved = mk('draft', ago(0.1), 'clip');
+  run('update targets set reminded_at=? where id=?', ago(24), moved);
+  await remindManual();
+  assert.ok(T(moved).reminded_at > ago(0.1), 'перенесли на другое время — пакет уходит снова');
+  const sent = T(moved).reminded_at; await remindManual();
+  assert.equal(T(moved).reminded_at, sent, 'в своё время — один раз');
 });
 
 test('пакет не ушёл из-за сети (9.12: прокси моргнул в 10:00) — Глашатай повторяет через 2 минуты, а не молчит', async () => {

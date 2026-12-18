@@ -8,38 +8,50 @@
   #f { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #07060a; }
   #shots { position: absolute; inset: 0; z-index: 0; } /* свой слой: z-index кадров не перекрывает титры */
   .shot { position: absolute; inset: 0; background-size: cover; background-repeat: no-repeat; will-change: transform, opacity; }
-  .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7,6,10,.55) 0%, rgba(7,6,10,0) 22%, rgba(7,6,10,0) 46%, rgba(7,6,10,.78) 58%, rgba(7,6,10,.9) 74%, rgba(7,6,10,.65) 100%); }
+  .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7,6,10,.5) 0%, rgba(7,6,10,0) 18%, rgba(7,6,10,0) 50%, rgba(7,6,10,.6) 59%, rgba(7,6,10,.66) 69%, rgba(7,6,10,.1) 80%, rgba(7,6,10,.3) 100%); }
+  #flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 35%, #fff3dc 0%, #ffb347 45%, rgba(255,120,30,0) 80%); mix-blend-mode: screen; opacity: 0; }
   .tag { position: absolute; top: 250px; left: 60px; width: 790px; text-align: center; font: 500 26px/1 Spectral, serif; letter-spacing: .26em; white-space: nowrap; text-transform: uppercase; color: #f3e2d6; opacity: .85; text-shadow: 0 2px 8px #000; }
   .line { position: absolute; left: 70px; width: 770px; text-align: center; font: 600 76px/1.12 'Cormorant Garamond', serif; color: rgba(243,233,255,.38); text-shadow: 0 2px 10px #000; }
   .line i { font-style: normal; }
   .line i.on { color: #fff6ee; text-shadow: 0 0 26px var(--aura), 0 0 6px var(--aura), 0 2px 10px #000; }
 </style></head>
-<body><div id="f"><div id="shots"></div><div class="shade"></div><div class="tag" id="tag"></div><div id="lines"></div></div>
+<body><div id="f"><div id="shots"></div><div id="flash"></div><div class="shade"></div><div class="tag" id="tag"></div><div id="lines"></div></div>
 <script>
 const C = window.CFG, F = document.getElementById('f');
 F.style.setProperty('--aura', C.aura);
+// полоса тени — под строкой текста, где бы она ни стояла (textY)
+{ const y = C.textY / 19.2; document.querySelector('.shade').style.background = `linear-gradient(180deg, rgba(7,6,10,.5) 0%, rgba(7,6,10,0) 18%, rgba(7,6,10,0) ${y - 10}%, rgba(7,6,10,.6) ${y - 1}%, rgba(7,6,10,.66) ${y + 9}%, rgba(7,6,10,.1) ${y + 18}%, rgba(7,6,10,.3) 100%)`; }
 document.getElementById('tag').textContent = `Осколки хаоса · ${C.name}`;
 const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), ease = x => (x = cl(x), x * x * (3 - 2 * x));
-// кадры: [время в песне, картинка, фокус x, фокус y]; длительность — до следующего; наплыв 0.35 с перед сменой
-const shots = C.shots.map(([t, img, fx = .5, fy = .4], i, a) => ({ t, t1: a[i + 1]?.[0] ?? C.t1 + 1, img, fx, fy, el: Object.assign(document.createElement('div'), { className: 'shot' }) }));
+// кадры: [время в песне, картинка, фокус x, фокус y, масштаб в начале, в конце]; длительность — до следующего; наплыв 0.35 с перед сменой.
+// Масштаб — по смыслу кадра (13.12): z0 > z1 — отъезд (масштаб, «что впереди»), z0 < z1 — наезд (лицо, угроза)
+const shots = C.shots.map(([t, img, fx = .5, fy = .4, z0, z1], i, a) => ({ t, t1: a[i + 1]?.[0] ?? C.t1 + 1, img, fx, fy, z0, z1, el: Object.assign(document.createElement('div'), { className: 'shot' }) }));
 for (const s of shots) { s.el.style.backgroundImage = `url("${C.dir}${s.img}")`; s.el.style.backgroundPosition = `${s.fx * 100}% ${s.fy * 100}%`; document.getElementById('shots').append(s.el); }
 // строки: две на экране — текущая крупно, следующая под ней появляется к своему началу
 const lines = C.lines.map(l => { const el = document.createElement('div'); el.className = 'line';
   el.innerHTML = l.words.map(w => `<i>${w.w}</i>`).join(' '); document.getElementById('lines').append(el); return { ...l, el, ws: [...el.children] }; });
+// длинная строка — мельче, но в одну строку (до 58px), а не переносом «не / стыдись» (15.12); после загрузки шрифта
+let fitted = false;
 window.frame = s => { // s — время в песне
+  if (!fitted) { fitted = true; for (const l of lines) for (let f = 76; l.el.offsetHeight > 100 && f > 58; ) l.el.style.fontSize = (f -= 2) + 'px'; }
   for (const [i, x] of shots.entries()) {
     const k = (s - x.t) / (x.t1 - x.t), fin = i ? ease((s - x.t + .35) / .35) : 1;
     x.el.style.opacity = s < x.t - .35 || s > x.t1 + .4 ? 0 : fin;
     x.el.style.zIndex = i;
-    x.el.style.transform = `scale(${1.06 + .07 * cl(k, 0, 1.2)}) translateY(${-12 * cl(k, 0, 1.2)}px)`;
+    x.el.style.transform = x.z0 ? `scale(${x.z0 + (x.z1 - x.z0) * ease(k)})` : `scale(${1.06 + .07 * cl(k, 0, 1.2)}) translateY(${-12 * cl(k, 0, 1.2)}px)`;
+    if (x.z0) x.el.style.transformOrigin = `${x.fx * 100}% ${x.fy * 100}%`;
   }
   // текущая строка — последняя начавшаяся; держится до начала следующей (или до конца ролика)
   let cur = -1; lines.forEach((l, i) => { if (s >= l.a - .25) cur = i; });
   lines.forEach((l, i) => {
-    const show = i === cur ? ease((s - (l.a - .25)) / .3) * (1 - ease((s - (C.t1 - .9)) / .8)) : 0;
+    // строка гаснет через секунду после конца (на проигрыше кадр без текста), если следующая ещё не началась
+    const end = Math.min((lines[i + 1]?.a ?? 1e9) - .25, (l.b ?? 1e9) + 1);
+    const show = i === cur ? ease((s - (l.a - .25)) / .3) * (1 - ease((s - (C.t1 - .9)) / .8)) * (1 - ease((s - end) / .4)) : 0;
     l.el.style.opacity = show; l.el.style.top = `${C.textY}px`; l.el.style.transform = `translateY(${(1 - show) * 18}px)`;
     l.ws.forEach((el, j) => el.classList.toggle('on', s >= l.words[j].a - .03));
   });
+  // удар (C.hits — время в песне): короткая вспышка искр поверх кадра
+  document.getElementById('flash').style.opacity = Math.max(0, ...(C.hits || []).map(h => s >= h - .03 && s < h + .27 ? .5 * (1 - (s - h + .03) / .3) ** 2 : 0));
   document.getElementById('tag').style.opacity = .85 * (1 - ease((s - (C.t1 - .9)) / .8));
 };
 window.frame(C.t0);

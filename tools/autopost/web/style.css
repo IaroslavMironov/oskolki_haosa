@@ -281,6 +281,8 @@ dialog::backdrop { background: rgba(4, 3, 6, .72); backdrop-filter: blur(3px); }
 .pv-ig .pv-text, .pv-ig .pv-acts { color: #111; }
 .pv-ig .pv-more { color: #8e8e8e; }
 .pv-yt { padding: 12px 14px 0; display: grid; gap: 4px; }
+.pv-yt-wide { padding: 0; } .pv-yt-wide video, .pv-yt-wide img { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; display: block; }
+.pv-yt-wide .pv-yt { padding: 12px 14px 0; }
 .pv-yt .pv-text { padding: 6px 0 12px; color: #333; }
 .pv-tg { width: 100%; max-width: 440px; background: #0e1621 radial-gradient(circle at 30% 20%, #17212b, #0e1621); border-radius: 12px; padding: 10px 10px 14px; display: grid; gap: 8px; }
 .pv-tg-chan .pv-head { padding: 4px 4px 8px; color: #fff; }
@@ -314,8 +316,9 @@ dialog::backdrop { background: rgba(4, 3, 6, .72); backdrop-filter: blur(3px); }
 /* обложка ролика */
 .cover { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
 .cover-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-.cover-row { display: grid; grid-template-columns: 120px 1fr; gap: 14px; align-items: start; }
-.cover-shot video, .cover-shot img { width: 120px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 8px; background: #000; display: block; }
+.cover-row { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: start; }
+/* кадр целиком, в своих пропорциях: вертикальный — 120×213, полное видео 16:9 — 240×135 (18.12: обложка 16:9 была обрезана) */
+.cover-shot video, .cover-shot img { max-width: 240px; max-height: 213px; object-fit: contain; border-radius: 8px; background: #000; display: block; }
 .cover-opts { display: grid; gap: 8px; align-content: start; }
 .cover-opts .rad { display: flex; gap: 8px; align-items: center; font-weight: 400; cursor: pointer; }
 .cover-opts .rad input { width: auto; margin: 0; accent-color: var(--neon); }

@@ -203,11 +203,12 @@ export async function publishDue() {
 /*
  * Ручные публикации (VK, TikTok): в назначенное время — пакет в бота, один раз (reminded_at). VK-черновики в очередь
  * не ставят, поэтому смотрим и черновики. Прошло больше STALE_HOURS — не шлём (не заваливаем чат старьём).
+ * Метка раньше времени публикации — пакет был для старого времени (публикацию перенесли), шлём снова (14.12).
  */
 try { db.exec('alter table targets add column reminded_at text'); } catch { /* уже есть */ }
 const MARK = { vk: '🟦', tiktok: '⬛', telegram: '✈️' }; // площадка видна с одного взгляда, пакеты не сливаются
 export async function remindManual() {
-  const rows = all(`select * from targets where mode='manual' and status in ('draft','scheduled','due') and reminded_at is null and planned_at <= ?
+  const rows = all(`select * from targets where mode='manual' and status in ('draft','scheduled','due') and (reminded_at is null or reminded_at < planned_at) and planned_at <= ?
     order by planned_at limit 10`, now());
   for (const t of rows) {
     if (t.attempts && Date.now() - Date.parse(t.updated_at) < RETRY_MS) continue; // прошлая попытка упала по сети — ждём
