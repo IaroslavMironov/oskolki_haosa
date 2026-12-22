@@ -23,11 +23,12 @@ window.CodexMap = (() => {
   const near = (x, y, pts, d) => pts.some(p => (p[0] - x) ** 2 + (p[1] - y) ** 2 < d * d);
 
   // ключ рисунка: если координаты в data.js поменяли — готовая картинка устарела, рисуем заново
-  const key = locs => ['castle', 'forest', 'town'].map(k => locs[k] ? `${locs[k].x},${locs[k].y}` : '-').join('|');
+  const key = locs => ['castle', 'forest', 'town', 'hut'].map(k => locs[k] ? `${locs[k].x},${locs[k].y}` : '-').join('|');
 
   function build(locs, opts = {}) {
     const rnd = seeded(20251113);
-    const R = (a, b) => a + rnd() * (b - a);
+    let src = rnd; // чьи случайные числа берём: у западного леса свои, чтобы старый рисунок не сдвинулся ни на штрих
+    const R = (a, b) => a + src() * (b - a);
     const castle = locs.castle || { x: 480, y: 360 }, forest = locs.forest || { x: 760, y: 560 }, town = locs.town || { x: 1240, y: 700 };
     const dark = { x: Math.min(W - 180, town.x + 140), y: Math.max(260, town.y - 330) }; // Тёмная чаща за рекой
     const trap = { x: forest.x - 90, y: forest.y + 70 };                                  // поляна с капканом
@@ -42,6 +43,10 @@ window.CodexMap = (() => {
     const roadMain = sample([[-20, castle.y + 90], [castle.x - 140, castle.y + 80], [gate.x, gate.y], [castle.x + 170, forest.y - 150], [forest.x + 120, forest.y - 110], [bridge.x - 70, bridge.y - 10], [bridge.x, bridge.y], [town.x - 80, town.y + 10], [town.x, town.y + 20], [town.x + 200, town.y + 40], [W + 20, town.y + 70]], 12);
     const roadSouth = sample([[town.x, town.y + 20], [town.x + 20, town.y + 160], [town.x - 30, H + 20]], 12);
     const roads = roadMain.concat(roadSouth);
+    // Дорога от замка через лес к мосту — просекой, без разрывов, как на самой первой карте (Владислав 22.12). Рисуется поверх
+    // леса; прежняя линия там же утопала в кронах. roads (старая) оставлена для расстановки деревьев — иначе сдвинется весь лес.
+    const roadForest = sample([[castle.x - 146, castle.y + 80], [castle.x - 70, castle.y + 66], [castle.x, castle.y + 58], [castle.x + 80, castle.y + 72], [castle.x + 165, castle.y + 88], [forest.x + 20, forest.y - 62], [forest.x + 112, forest.y - 2], [forest.x + 168, forest.y + 66], [bridge.x - 58, bridge.y - 6], [bridge.x - 24, bridge.y + 3]], 14);
+    const onGlade = t => near(t.x, t.y - 9, roadForest, 19);
 
     /* ── маршрут побега (рисуется отдельным оверлеем) ── */
     const route = sample([[castle.x + 30, castle.y + 40], [castle.x + 90, castle.y + 120], [forest.x - 170, forest.y - 40], [trap.x + 10, trap.y - 40], [forest.x, forest.y]], 16);
@@ -127,6 +132,26 @@ window.CodexMap = (() => {
       if (near(x, y, [[dark.x + 10, dark.y + 10]], 28) || near(x, y, riverPts, 20)) continue;
       dead.push({ x, y, s: R(16, 26) });
     }
+    // западный край леса, на отшибе под замком: поляна с избой из байки. Свой генератор — остальной рисунок не меняется
+    const hut = locs.hut, west = hut && [336, 586, 176, 112]; // контур леса закреплён, с избой двигается только поляна
+    const r2 = seeded(251225);
+    if (hut) {
+      const Q = (a, b) => a + r2() * (b - a), [cx, cy, rx, ry] = west;
+      for (let y = cy - ry * 1.25; y < cy + ry * 1.25; y += 12) for (let x = cx - rx * 1.25; x < cx + rx * 1.25; x += 14) {
+        const tx = x + Q(-5, 5), ty = y + Q(-4, 4), a = Math.atan2(ty - cy, tx - cx), n = 1 + .12 * Math.sin(a * 5 + cx) + .08 * Math.sin(a * 9 + cy);
+        const s = Q(15, 24), kind = r2() < .78 ? 'fir' : 'oak', skip = r2() < .08;
+        if (((tx - cx) / rx) ** 2 + ((ty - cy) / ry) ** 2 > n * n || inForest(tx, ty) || skip) continue;
+        if (near(tx, ty, roads, 24) || near(tx, ty, [[castle.x, castle.y + 20]], 120) || near(tx, ty, [[250, 720]], 66)) continue;
+        if (((tx - hut.x) / 66) ** 2 + ((ty - hut.y + 8) / 44) ** 2 < 1) continue; // поляна
+        trees.push({ x: tx, y: ty, s, kind, own: r2 });
+      }
+    }
+    // старую просеку, по которой дорога больше не идёт, лес затянул
+    const r3 = seeded(221226);
+    for (const [px, py] of roadMain) if (px > castle.x + 120 && px < bridge.x - 40) for (let k = 0; k < 2; k++) {
+      const t = { x: px + (r3() - .5) * 24, y: py + (r3() - .5) * 18, s: 15 + r3() * 8, kind: r3() < .75 ? 'fir' : 'oak', own: r3 };
+      if (inForest(t.x, t.y) && !near(t.x, t.y, riverPts, 26) && !near(t.x, t.y, trees.filter(q => q.own === r3).map(q => [q.x, q.y]), 9)) trees.push(t);
+    }
     trees.sort((a, b) => a.y - b.y);
     const fir = ({ x, y, s }) => {
       const w = s * .42;
@@ -144,7 +169,7 @@ window.CodexMap = (() => {
       return `<path d="${d}" fill="none" stroke="#8a7a66" stroke-opacity=".7" stroke-width="1.3" stroke-linecap="round"/>`;
     };
     // подложка лесного массива: те же шумные эллипсы, что и в inForest
-    const floor = [[forest.x, forest.y, 300, 185], [(castle.x + forest.x) / 2 + 20, (castle.y + forest.y) / 2 + 30, 200, 130], [forest.x - 260, forest.y + 140, 140, 90]].map(([cx, cy, rx, ry]) => {
+    const floor = [[forest.x, forest.y, 300, 185], [(castle.x + forest.x) / 2 + 20, (castle.y + forest.y) / 2 + 30, 200, 130], [forest.x - 260, forest.y + 140, 140, 90], ...(west ? [west] : [])].map(([cx, cy, rx, ry]) => {
       const pts = [];
       for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2, n = (1 + .12 * Math.sin(a * 5 + cx) + .08 * Math.sin(a * 9 + cy)) * 1.04; pts.push([cx + Math.cos(a) * rx * n, cy + Math.sin(a) * ry * n]); }
       return `<path d="${poly(pts, 1)}"/>`;
@@ -175,8 +200,8 @@ window.CodexMap = (() => {
       return s + `<path d="${reeds}" stroke="#a9c99d" stroke-opacity=".35" stroke-width=".9"/>`;
     })();
 
-    const forestShadow = trees.length ? `<g fill="#000" opacity=".28">${trees.filter(t => t.s > 14).map(t => `<ellipse cx="${f(t.x + 4)}" cy="${f(t.y + 5)}" rx="${f(t.s * .5)}" ry="${f(t.s * .18)}"/>`).join('')}</g>` : '';
-    const treeSvg = trees.map(t => t.kind === 'fir' ? fir(t) : oak(t)).join('');
+    const forestShadow = trees.length ? `<g fill="#000" opacity=".28">${trees.filter(t => t.s > 14 && !onGlade(t)).map(t => `<ellipse cx="${f(t.x + 4)}" cy="${f(t.y + 5)}" rx="${f(t.s * .5)}" ry="${f(t.s * .18)}"/>`).join('')}</g>` : '';
+    const treeSvg = trees.map(t => { src = t.own || rnd; const d = t.kind === 'fir' ? fir(t) : oak(t); return onGlade(t) ? '' : d; }).join(''); src = rnd;
     const deadSvg = dead.sort((a, b) => a.y - b.y).map(deadTree).join('');
 
     /* ── замок на скале ── */
@@ -247,6 +272,8 @@ window.CodexMap = (() => {
       <rect x="-24" y="-7" width="48" height="14" fill="#2b1e14" stroke="#d6a35c" stroke-width="1"/>
       <path d="M-16 -7v14M-6 -7v14M4 -7v14M14 -7v14" stroke="#d6a35c" stroke-opacity=".45"/></g>`;
 
+    const roadSvg = `<g fill="none" stroke-linecap="round" stroke="#d6a35c"><path d="${poly(roadForest)}" stroke-opacity=".1" stroke-width="11"/><path d="${poly(roadForest)}" stroke-opacity=".75" stroke-width="2.5" stroke-dasharray="1 7"/></g>`;
+
     /* ── роза ветров ── */
     const compass = (() => {
       const cx = W - 140, cy = 140; let pts = '';
@@ -301,11 +328,11 @@ window.CodexMap = (() => {
   <path d="${tufts}" fill="none" stroke="#d6a35c" stroke-opacity=".2" stroke-width=".9"/>
   ${hills}
   ${fields}
-  ${stones}
   ${marsh}
   <ellipse cx="${dark.x}" cy="${dark.y}" rx="210" ry="130" fill="url(#darkGlow)"/>
-  <path d="${poly(roadMain)}M${poly(roadSouth).slice(1)}" fill="none" stroke="#d6a35c" stroke-opacity=".08" stroke-width="10" stroke-linecap="round"/>
-  <path d="${poly(roadMain)}M${poly(roadSouth).slice(1)}" fill="none" stroke="#d6a35c" stroke-opacity=".6" stroke-width="2.4" stroke-dasharray="1 7" stroke-linecap="round"/>
+  <clipPath id="offForest"><path d="M0 0H${castle.x - 100}V${H}H0ZM${f(bridge.x - 24)} 0H${W}V${H}H${f(bridge.x - 24)}Z"/></clipPath>
+  <g clip-path="url(#offForest)"><path d="${poly(roadMain)}M${poly(roadSouth).slice(1)}" fill="none" stroke="#d6a35c" stroke-opacity=".08" stroke-width="10" stroke-linecap="round"/>
+  <path d="${poly(roadMain)}M${poly(roadSouth).slice(1)}" fill="none" stroke="#d6a35c" stroke-opacity=".6" stroke-width="2.4" stroke-dasharray="1 7" stroke-linecap="round"/></g>
   <ellipse cx="${lake.x}" cy="${lake.y}" rx="62" ry="30" fill="#1b2a30" stroke="#0b1114" stroke-width="5"/>
   <ellipse cx="${lake.x}" cy="${lake.y}" rx="62" ry="30" fill="none" stroke="#8fb8c4" stroke-opacity=".35"/>
   <path d="${poly(riverPts)}" fill="none" stroke="#0b1114" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
@@ -315,12 +342,14 @@ window.CodexMap = (() => {
   ${mountSvg}
   ${bridgeSvg}
   ${forestFloor}
+  ${stones}
   ${forestShadow}
   ${treeSvg}
   ${deadSvg}
   ${hutSvg}
   ${trapSvg}
   ${castleSvg}
+  ${roadSvg}
   ${townSvg}
   ${compass}
   ${cart}
@@ -330,5 +359,40 @@ window.CodexMap = (() => {
     return { svg, route, W, H, dark, trap, lake, bridge };
   }
 
-  return { build, poly, key };
+  /* ── изба Часовщицы (байка «Тик так») — слой поверх карты, а не часть картинки: до выхода песни видно
+     только огонёк в тумане. x, y — земля у порога; стиль тот же, что у домов деревни. ── */
+  function clockHut(x, y, open) {
+    const rnd = seeded(251226), g = '#e9b866';
+    const firs = [[-74, -6, 34], [-56, 8, 40], [-44, -20, 38], [-22, -30, 40], [20, -32, 42], [44, -20, 38], [58, 6, 42], [74, -8, 32], [-66, 20, 26], [70, 22, 28]].map(([dx, dy, s]) => {
+      const X = x + dx + rnd() * 4, Y = y + dy, w = s * .34;
+      return [Y, `<path d="M${f(X)} ${f(Y - s)}l${f(w * .6)} ${f(s * .42)}h${f(-w * .25)}l${f(w * .55)} ${f(s * .34)}h${f(-w * .3)}l${f(w * .5)} ${f(s * .28)}h${f(-w * 2.2)}l${f(w * .5)} ${f(-s * .28)}h${f(-w * .3)}l${f(w * .55)} ${f(-s * .34)}h${f(-w * .25)}Z" fill="#13201a" stroke="#6f9a72" stroke-opacity=".6" stroke-width=".9" stroke-linejoin="round"/>`];
+    });
+    const trees = back => firs.filter(t => (t[0] < y) === back).sort((a, b) => a[0] - b[0]).map(t => t[1]).join('');
+    let logs = ''; for (let i = 1; i < 5; i++) logs += `M${x - 24} ${y - i * 6}h48`;
+    let marks = ''; for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; marks += `M${f(Math.sin(a) * 8.6)} ${f(-Math.cos(a) * 8.6)}L${f(Math.sin(a) * 10.4)} ${f(-Math.cos(a) * 10.4)}`; }
+    const house = `<path d="M${x + 13} ${y - 48}v-14h6v18" fill="#1b130d" stroke="#d6a35c"/>
+      <path class="hut-smoke" d="M${x + 16} ${y - 65}c-5 -6 5 -9 0 -15c-3 -5 3 -7 1 -11" fill="none" stroke="#a3958a" stroke-opacity=".4" stroke-width="2.4" stroke-linecap="round"/>
+      <rect x="${x - 24}" y="${y - 30}" width="48" height="30" fill="#221810" stroke="#d6a35c" stroke-width="1.3"/><path d="${logs}" stroke="#d6a35c" stroke-opacity=".28"/>
+      <path d="M${x - 31} ${y - 28}L${x} ${y - 62}L${x + 31} ${y - 28}Z" fill="#17281f" stroke="#d6a35c" stroke-width="1.3" stroke-linejoin="round"/>
+      <path d="M${x + 7} ${y}v-20h11v20Z" fill="#0a0705" stroke="#d6a35c"/>
+      <g><circle cx="${x - 10}" cy="${y - 16}" r="34" fill="url(#hutGlow)"/><rect x="${x - 17}" y="${y - 22}" width="14" height="12" rx="1" fill="#ffdf94"/><path d="M${x - 10} ${y - 22}v12M${x - 17} ${y - 16}h14" stroke="#7a4410" stroke-width="1.4"/></g>
+      <g transform="translate(${x} ${y - 42})"><g class="hut-clock"><circle r="12" fill="#f3dcae" stroke="${g}" stroke-width="1.8"/><path class="hut-marks" d="${marks}" stroke="#3a2412" stroke-width="1"/>
+        ${[2, 1].map(n => `<path class="hut-hand ghost" style="--d:${n * .05}s" d="M0 2V-9" stroke="#9a1024" stroke-width="1.3" stroke-linecap="round"/>`).join('')}
+        <path class="hut-hand hour" d="M0 1.5V-6" stroke="#3a2412" stroke-width="2" stroke-linecap="round"/><path class="hut-hand" d="M0 2V-9" stroke="#9a1024" stroke-width="1.3" stroke-linecap="round"/><circle r="1.4" fill="#3a2412"/></g></g>`;
+    // туман один и тот же: до выхода песни избы под ним нет вовсе, после — наведение разводит клубы (.hut-veil) и она видна
+    const puffs = (list, c) => `<g class="hut-veil ${c}"><g class="hut-fog ${c}">${list.map(([dx, dy, rx, ry, o]) => `<ellipse cx="${x + dx}" cy="${y + dy}" rx="${rx}" ry="${ry}" fill="url(#hutFog)" opacity="${o}"/>`).join('')}</g></g>`;
+    const thick = puffs([[-62, -14, 62, 34, .9], [0, -30, 78, 42, 1], [58, -20, 64, 34, .9], [-20, 8, 84, 26, .85], [44, 10, 66, 22, .75]], 'a')
+      + puffs([[-88, 2, 46, 20, .7], [-34, -44, 50, 26, .8], [34, -48, 48, 24, .75], [6, -10, 74, 32, .95], [92, -4, 44, 20, .65]], 'b');
+    const thin = `<ellipse cx="${x}" cy="${y + 20}" rx="96" ry="18" fill="url(#hutFog)" opacity=".32"/>`; // дымка у порога
+    // огонёк — просто свет сквозь туман, без окна; наведение разжигает его (.hut-flare), а после релиза ещё и разводит туман
+    const wx = x - 10, wy = y - 16;
+    const light = `<g class="hut-light"><g class="hut-flare"><g class="hut-blaze"><ellipse cx="${wx}" cy="${wy}" rx="92" ry="62" fill="url(#hutGlow)"/><ellipse cx="${wx}" cy="${wy}" rx="24" ry="27" fill="url(#hutCore)"/></g></g><g class="hut-ember"><circle cx="${wx}" cy="${wy}" r="40" fill="url(#hutGlow)"/><ellipse cx="${wx}" cy="${wy}" rx="10" ry="12" fill="url(#hutCore)"/></g></g>`;
+    return `<defs><radialGradient id="hutCore"><stop offset="0" stop-color="#fffbe6"/><stop offset=".3" stop-color="#ffe6a3" stop-opacity=".95"/><stop offset="1" stop-color="#ffab45" stop-opacity="0"/></radialGradient>
+      <radialGradient id="hutGlow"><stop offset="0" stop-color="#ffb04f" stop-opacity=".85"/><stop offset=".35" stop-color="#ff9d3a" stop-opacity=".38"/><stop offset="1" stop-color="#ff9d3a" stop-opacity="0"/></radialGradient>
+      <radialGradient id="hutDark"><stop offset="0" stop-color="#07100d" stop-opacity=".75"/><stop offset=".6" stop-color="#07100d" stop-opacity=".45"/><stop offset="1" stop-color="#07100d" stop-opacity="0"/></radialGradient>
+      <radialGradient id="hutFog"><stop offset="0" stop-color="#b4b3b0" stop-opacity=".95"/><stop offset=".5" stop-color="#a3a4a3" stop-opacity=".78"/><stop offset=".8" stop-color="#959896" stop-opacity=".28"/><stop offset="1" stop-color="#959896" stop-opacity="0"/></radialGradient></defs>
+      <ellipse cx="${x}" cy="${y}" rx="118" ry="68" fill="url(#hutDark)"/>${trees(true)}${trees(false)}${open ? `<g class="hut-house">${house}${thin}</g>` : ''}${thick}${light}`;
+  }
+
+  return { build, poly, key, clockHut };
 })();

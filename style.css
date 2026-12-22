@@ -365,6 +365,44 @@ html.fine .chip.violet:hover { background: rgba(165,140,255,.18); border-color: 
 .map-route { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .route-draw { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 4.5s .8s ease-in-out; }
 .map-wrap.in.ready .route-draw { stroke-dashoffset: 0; }
+/* изба Часовщицы: окно мерцает, стрелка тикает, туман ползёт */
+/* появляется вместе с рисунком карты, тем же движением — иначе в лесу сначала видна пустая поляна (22.12) */
+.map-hut { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transform: scale(1.04); transition: opacity 1.4s, transform 2.4s var(--ease-out); }
+.map-wrap.ready .map-hut { opacity: 1; transform: none; }
+/* часы стоят; навели на избу — сходят с ума: стрелки мечутся в разные стороны, циферблат дрожит */
+.hut-hand { animation: madMinute 5s ease-in-out var(--d, 0s) infinite paused; }
+.hut-hand.hour { animation-name: madHour; animation-duration: 3.7s; }
+.hut-hand.ghost { opacity: 0; transition: opacity .3s; }
+.hut-marks { animation: madMarks 7s linear infinite paused; }
+.hut-clock { animation: madShake .28s linear infinite paused; }
+@keyframes madMinute { 15% { transform: rotate(540deg); } 22% { transform: rotate(465deg); } 45% { transform: rotate(-360deg); } 52% { transform: rotate(-280deg); } 76% { transform: rotate(1090deg); } 84% { transform: rotate(1010deg); } 100% { transform: rotate(720deg); } }
+@keyframes madHour { 20% { transform: rotate(-410deg); } 30% { transform: rotate(-330deg); } 55% { transform: rotate(280deg); } 72% { transform: rotate(-520deg); } 100% { transform: rotate(-360deg); } }
+@keyframes madMarks { 60% { transform: rotate(-420deg); } 100% { transform: rotate(-360deg); } }
+@keyframes madShake { 25% { transform: rotate(5deg) scale(1.1); } 50% { transform: translate(.7px, -.5px) scale(1.06); } 75% { transform: rotate(-5deg) scale(1.1); } }
+.hut-ember { animation: hutFlame 4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.hut-smoke { animation: hutSmoke 7s ease-in-out infinite alternate; }
+.hut-fog { animation: hutFog 16s ease-in-out infinite alternate; }
+.hut-fog.b { animation-duration: 22s; animation-direction: alternate-reverse; }
+@keyframes hutTick { to { transform: rotate(360deg); } }
+@keyframes hutFlame { 0%, 100% { opacity: 1; transform: none; } 18% { opacity: .82; transform: scale(.95); } 31% { opacity: 1; transform: scale(1.04); } 47% { opacity: .86; transform: scale(.97); } 70% { opacity: .97; transform: scale(1.03); } 83% { opacity: .8; transform: scale(.94); } }
+@keyframes hutSmoke { to { transform: translateX(4px); } }
+@keyframes hutFog { from { transform: translateX(-9px); } to { transform: translateX(10px); } }
+/* в покое огонёк еле тлеет, навёл — разгорается: ярче, крупнее, пламя колышется */
+.hut-light { opacity: .5; transform: scale(.72); transform-box: fill-box; transform-origin: center; transition: opacity .5s, transform .8s var(--ease-out); }
+.hut-blaze { animation: hutBlaze 1.7s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes hutBlaze { 0%, 100% { opacity: 1; transform: none; } 14% { opacity: .72; transform: scale(.9, .88); } 27% { opacity: 1; transform: scale(1.1, 1.14); } 41% { opacity: .82; transform: scale(.95, .93); } 58% { opacity: 1; transform: scale(1.06, 1.12); } 72% { opacity: .66; transform: scale(.87, .9); } 86% { opacity: .94; transform: scale(1.03, 1.05); } }
+.hut-flare { opacity: 0; transition: opacity .7s; }
+.map-world:has(.map-pin.tale:is(:hover, :focus-visible, .active, .told)) :is(.hut-light, .hut-flare) { opacity: 1; transform: none; }
+/* после релиза: навёл — туман расходится в стороны, под ним изба; увёл — затягивает обратно */
+.hut-veil { transform-box: fill-box; transform-origin: center; transition: opacity 1.1s ease, transform 1.6s var(--ease-out); }
+.hut-house { opacity: 0; transition: opacity .9s ease; }
+.map-world:has(.map-pin.tale.open:is(:hover, :focus-visible, .active)) .hut-house { opacity: 1; }
+.map-world:has(.map-pin.tale.open:is(:hover, :focus-visible, .active)) .hut-veil { opacity: 0; transform: translateX(-46px) scale(1.3); }
+.map-world:has(.map-pin.tale.open:is(:hover, :focus-visible, .active)) .hut-veil.b { transform: translateX(46px) scale(1.3); }
+.map-world:has(.map-pin.tale.open:is(:hover, :focus-visible, .active)) .hut-light { opacity: 0; }
+/* навёл на избу (на телефоне — нажал): часы сошли с ума */
+.map-world:has(.pin-house:hover) :is(.hut-hand, .hut-marks, .hut-clock), html:not(.fine) .map-world:has(.map-pin.tale.active) :is(.hut-hand, .hut-marks, .hut-clock) { animation-play-state: running; }
+.map-world:has(.pin-house:hover) .hut-hand.ghost, html:not(.fine) .map-world:has(.map-pin.tale.active) .hut-hand.ghost { opacity: .35; }
 .map-fog { position: absolute; pointer-events: none; width: 70%; height: 60%; will-change: transform; }
 .map-fog.f1 { left: -12%; top: 34%; background: radial-gradient(closest-side, rgba(210,190,170,.14), transparent); animation: mfog 42s linear infinite alternate; }
 .map-fog.f2 { right: -18%; top: 4%; background: radial-gradient(closest-side, rgba(120,50,130,.16), transparent); animation: mfog 55s linear infinite alternate-reverse; }
@@ -382,6 +420,20 @@ html.fine .chip.violet:hover { background: rgba(165,140,255,.18); border-color: 
 .map-pin .pin-ring { border: 2px solid var(--neon); animation: ping 2.4s infinite; }
 .map-pin .pin-name { position: absolute; left: 50%; top: 40px; translate: -50% 0; padding: 5px 11px; white-space: nowrap; font: 500 max(11px, 1.05cqw)/1 var(--uni); letter-spacing: .08em; color: #f3dcae;
   background: rgba(10,7,9,.78); border: 1px solid rgba(214,163,92,.4); transition: border-color .3s, box-shadow .3s, color .3s; }
+/* место из байки — золотая метка, чтобы не путать с летописью */
+.map-note.tale { color: #f0cd86; }
+.map-note.hot { transition: opacity .6s; }
+.map-world:has(.told) .map-note.hot { opacity: .12; } /* не спорит со строкой над туманом */
+/* огонёк — само окно избы, точки нет; наводить можно на всё облако тумана */
+.map-pin.tale { width: 14cqw; height: 8cqw; }
+.map-pin.tale :is(.pin-dot, .pin-ring) { display: none; }
+.map-pin.tale .pin-name { top: 100%; }
+.map-pin.tale .pin-house { position: absolute; left: 50%; top: 44%; width: 4.4cqw; height: 4.4cqw; translate: -50% -50%; } /* вся изба, от трубы до порога */
+.map-wrap.zoomed .pin-house { scale: 1.61; } /* метка при приближении уменьшается, изба — нет */
+.pin-sealed { position: absolute; left: 50%; top: -14px; translate: -54% 0; white-space: nowrap; pointer-events: none; font: italic 500 max(15px, 1.5cqw)/1 var(--serif); letter-spacing: .04em; color: #ffe2a6; text-shadow: 0 0 18px rgba(255,176,79,.9), 0 0 4px #000, 0 1px 0 #000;
+  opacity: 0; filter: blur(8px); transform: translateY(14px); transition: opacity .9s, filter .9s, transform 1.1s var(--ease-out); }
+.map-pin.told .pin-sealed { opacity: 1; filter: none; transform: none; }
+@media (max-width: 900px) { .pin-sealed { translate: -36% 0; } } /* место у левого края экрана */
 html.fine .map-pin:hover .pin-dot, .map-pin.active .pin-dot { transform: scale(1.4); }
 .map-pin.active .pin-name { color: #fff; border-color: var(--neon); box-shadow: 0 0 20px rgba(255,45,149,.5); }
 .map-pin:focus-visible .pin-name { outline: 2px solid var(--neon2); outline-offset: 2px; }
@@ -673,7 +725,7 @@ body.glitch main { animation: glitch .1s steps(2) 12; }
   /* карта на телефоне: высокая полоса, листается пальцем по горизонтали */
   .map-stage { aspect-ratio: auto; height: 62svh; overflow-x: auto; overflow-y: hidden; perspective: none; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; margin: 0 -16px; border-left: 0; border-right: 0; }
   .map-stage::-webkit-scrollbar { display: none; }
-  .map-tilt { position: relative; width: calc((62svh - 2px) * 1.6); height: 100%; }
+  .map-tilt { position: relative; width: calc((62svh - 2px) * 1.6); height: 100%; overflow: hidden; } /* туман шире карты — без обрезки она листалась в пустоту */
   .map-panel { position: static; width: auto; margin-top: 14px; }
   .map-reset { display: none; }
 
@@ -742,4 +794,21 @@ body.glitch main { animation: glitch .1s steps(2) 12; }
   opacity: 0; transform: translateY(20px); transition: opacity 1.2s 1.3s var(--ease-out), transform 1.2s 1.3s var(--ease-out), border-color .3s, box-shadow .3s; }
 body.entered .news { opacity: 1; transform: none; }
 html.fine .news:hover { border-color: var(--neon); box-shadow: 0 0 24px rgba(255,45,149,.45); }
+/* скоро: отсчёт до новой песни */
+.news.soon { gap: 14px; padding: 12px 20px 12px 14px; border-color: rgba(233,184,102,.6); text-align: left; }
+html.fine .news.soon:hover { border-color: #e9b866; box-shadow: 0 0 24px rgba(233,184,102,.4); }
+.soon b, .soon i { display: block; font-style: normal; font-weight: 400; line-height: 1.25; }
+.soon b { color: #f3dcae; font-size: 16px; }
+.soon i { margin-top: 3px; color: var(--dim); font-size: 13px; }
+.soon-clock { flex: none; width: 38px; height: 38px; fill: rgba(233,184,102,.08); stroke: #e9b866; stroke-width: 1.6; stroke-linecap: round; }
+.soon-hand { stroke: var(--neon); transform-origin: 20px 20px; animation: hutTick 60s steps(60) infinite; }
+.soon-left { flex: none; padding-left: 14px; border-left: 1px solid rgba(233,184,102,.3); color: #f3dcae; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.soon.ready .soon-left { color: var(--neon2); }
+@media (max-width: 900px) { /* телефон: отсчёт под названием, без пояснения — иначе плашка выталкивает заголовок под меню */
+  .news.soon { display: grid; grid-template-columns: auto 1fr; gap: 0 12px; border-radius: 22px; }
+  .soon-clock { grid-row: span 2; align-self: center; }
+  .soon:not(.ready) i { display: none; }
+  .soon b { font-size: 15px; }
+  .soon-left { padding: 3px 0 0; border: 0; font-size: 16px; }
+}
 .news-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 10px var(--neon); animation: newPing 1.8s ease-in-out infinite; }

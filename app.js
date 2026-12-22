@@ -24,10 +24,12 @@ const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'
    newDays дней после выхода — «Новое». С ?preview в адресе — посмотреть заранее, как будет после выхода.
    Работает только на своём компьютере и в домашней сети (localhost, 192.168.…), на настоящем сайте — нет ── */
 const PREVIEW = new URLSearchParams(location.search).has('preview') && /^(localhost|127\.|192\.168\.|10\.)/.test(location.hostname);
+// в ?preview «сейчас» — день самого позднего релиза: прошлые новинки там уже без «Нового», как будет на самом деле
+const NOW = PREVIEW ? Math.max(...Object.values(D.releases || {}).map(r => Date.parse(r.date) || 0)) : Date.now();
 const relState = key => {
   const r = D.releases?.[key]; if (!r) return { out: true, fresh: false };
-  const at = Date.parse(r.date || ''), out = PREVIEW || at <= Date.now(); // пустая дата → NaN → скрыто
-  return { out, fresh: out && (PREVIEW || Date.now() - at < (r.newDays ?? 30) * 864e5) };
+  const at = Date.parse(r.date || ''), out = PREVIEW || at <= NOW; // пустая дата → NaN → скрыто
+  return { out, fresh: out && !(NOW - at >= (r.newDays ?? 30) * 864e5) };
 };
 for (const t in TYPES) D[t] = D[t].filter(i => {
   if (i.reveal) { const s = relState(i.reveal.release); if (s.out) { Object.assign(i, i.reveal); i.isNew = s.fresh; } }
@@ -587,7 +589,8 @@ function tickTorch(t) {
 const Map2 = { world: null, stage: null, k: 1, sel: -1 };
 function initMap() {
   const L = Object.fromEntries(D.locations.map(l => [l.title, l.map]));
-  const locs = { castle: L['Замок Элронда'], forest: L['Лес у замка'], town: L['Дороги и таверны'] };
+  const hut = D.locations.find(l => l.hut); // изба из байки
+  const locs = { castle: L['Замок Элронда'], forest: L['Лес у замка'], town: L['Дороги и таверны'], hut: hut?.map };
   // есть готовая картинка под эти координаты (tools/render-map.js) — берём её, иначе рисуем кодом
   const ready = window.OPT_MAP && OPT_MAP.key === CodexMap.key(locs);
   const art = CodexMap.build(locs, { geometryOnly: ready });
@@ -601,8 +604,8 @@ function initMap() {
   const load = () => {
     if (ready) {
       img.sizes = '(max-width: 900px) calc((62svh - 2px) * 1.6), min(1240px, 100vw)';
-      img.srcset = OPT_MAP.sizes.map(w => `opt/map-${w}.webp ${w}w`).join(', ');
-      img.src = `opt/map-${OPT_MAP.sizes[1]}.webp`;
+      img.srcset = OPT_MAP.sizes.map(w => `opt/map-${w}.webp?${OPT_MAP.v} ${w}w`).join(', ');
+      img.src = `opt/map-${OPT_MAP.sizes[1]}.webp?${OPT_MAP.v}`;
     } else img.src = URL.createObjectURL(new Blob([art.svg], { type: 'image/svg+xml' }));
   };
   const near = new IntersectionObserver(([e]) => { if (e.isIntersecting) { load(); near.disconnect(); } }, { rootMargin: '1200px 0px' });
@@ -617,6 +620,9 @@ function initMap() {
       <path d="${d}" stroke="#ff7ac3" stroke-width="3.2" stroke-dasharray="11 8"/>
     </g>`;
 
+  // изба из байки — свой слой: до выхода песни огонёк в тумане, после — сама изба
+  if (hut) $('#map-route').insertAdjacentHTML('afterend', `<svg class="map-hut" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${CodexMap.clockHut(hut.map.x, hut.map.y, hut.hut === 'open')}</svg>`);
+
   // подписи (HTML — чтобы был фирменный шрифт)
   const mid = art.route[Math.floor(art.route.length * .45)];
   const labels = [
@@ -627,12 +633,13 @@ function initMap() {
     ['map-north', W - 140, 40, 'С'],
     ['map-note', art.trap.x, art.trap.y + 30, 'Здесь Айла спасла Ильви из капкана'],
     ['map-note', art.dark.x + 10, art.dark.y + 66, 'Изба на курьих ногах · «След в след»'],
-    ['map-note hot', mid[0] - 70, mid[1] - 18, 'Путь побега · ночь бойни']
+    ['map-note hot', mid[0] - 70, mid[1] - 18, 'Путь побега · ночь бойни'],
+    ...(hut?.hut === 'open' ? [['map-note tale', hut.map.x - 6, hut.map.y - 92, 'Байка · «Тик так»']] : [])
   ];
   $('#map-labels').innerHTML = labels.map(([c, x, y, t]) => `<span class="${c}" style="${pct(x, y)}">${esc(t)}</span>`).join('');
   $('#map-pins').innerHTML = D.locations.map((l, i) => l.map ? `
-    <button class="map-pin" data-loc="${i}" style="${pct(l.map.x, l.map.y)}" aria-label="${esc(l.title)}">
-      <span class="pin-ring"></span><span class="pin-dot"></span><span class="pin-name">${esc(l.title)}</span>
+    <button class="map-pin${l.hut ? ' tale' : ''}${l.hut === 'open' ? ' open' : ''}" data-loc="${i}" style="${pct(l.map.x, l.map.y - (l.hut ? 24 : 0))}" aria-label="${esc(l.title)}">
+      <span class="pin-ring"></span><span class="pin-dot"></span><span class="pin-name">${esc(l.title)}</span>${l.sealed ? `<span class="pin-sealed" role="status"></span>` : ''}${l.hut === 'open' ? '<span class="pin-house"></span>' : ''}
     </button>` : '').join('');
 
   const panel = $('#map-panel'), reset = $('#map-reset');
@@ -645,7 +652,7 @@ function initMap() {
     Map2.sel = i;
     $$('.map-pin').forEach(p => p.classList.toggle('active', +p.dataset.loc === i));
     panel.classList.remove('swap'); void panel.offsetWidth; panel.classList.add('swap');
-    panel.innerHTML = `<div class="mp-img">${media(l, '', 'auto', SIZES.panel)}</div><p class="kicker" style="margin-top:14px">Локация</p><h3>${esc(l.title)}</h3><p>${esc(l.text)}</p><button class="btn" ${openAttr(l)}>Открыть в кодексе</button>`;
+    panel.innerHTML = `<div class="mp-img">${media(l, '', 'auto', SIZES.panel)}</div><p class="kicker" style="margin-top:14px">${esc([ONE.locations, l.role].filter(Boolean).join(' · '))}</p><h3>${esc(l.title)}</h3><p>${esc(l.text)}</p><button class="btn" ${openAttr(l)}>Открыть в кодексе</button>`;
     watchVideos(panel);
   };
   // «камера»: подлетает к локации (ПК) или прокручивает карту к ней (телефон)
@@ -666,7 +673,13 @@ function initMap() {
   $$('.map-pin').forEach(p => {
     // наведение только подсвечивает метку (CSS); панель — по клику, вместе с «камерой»,
     // иначе всплывающая панель закрывала соседние метки
-    p.addEventListener('click', e => { e.stopPropagation(); focus(+p.dataset.loc); });
+    p.addEventListener('click', e => {
+      e.stopPropagation();
+      const l = D.locations[+p.dataset.loc];
+      if (!l.sealed) return focus(+p.dataset.loc);
+      const s = $('.pin-sealed', p); s.textContent = l.sealed; p.classList.add('told'); // запечатано до релиза: карточки нет
+      clearTimeout(p._told); p._told = setTimeout(() => p.classList.remove('told'), 4500);
+    });
   });
   stage.addEventListener('click', e => { if (!e.target.closest('.map-pin') && (wrap.classList.contains('zoomed') || panel.classList.contains('on'))) unfocus(); });
   reset.addEventListener('click', unfocus);
@@ -686,8 +699,8 @@ function initMap() {
     stage.addEventListener('pointerleave', () => { tilt.style.transform = ''; });
   }
   if (narrow()) show(0); // на ПК панель появляется по клику на метку
-  // на телефоне стартуем с замка
-  requestAnimationFrame(() => { if (narrow() && L['Замок Элронда']) stage.scrollLeft = L['Замок Элронда'].x / W * world.offsetWidth - 60; });
+  // на телефоне стартуем с замка, но так, чтобы изба слева под ним тоже была в кадре
+  requestAnimationFrame(() => { const p = hut?.map || L['Замок Элронда']; if (narrow() && p) stage.scrollLeft = p.x / W * world.offsetWidth - 80; });
 }
 
 /* ═══════════ Гадание ═══════════ */
@@ -1019,7 +1032,7 @@ function closeEntry() {
   setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; $('#entry-body').innerHTML = ''; } }, 900);
 }
 function stepEntry(d) {
-  const list = D[entry.item.type];
+  const list = D[entry.item.type].filter(x => !x.sealed);
   const i = list.indexOf(entry.item);
   openEntry(list[(i + d + list.length) % list.length]);
 }
@@ -1256,6 +1269,26 @@ const fresh = D.songs.filter(s => s.isNew);
 if (fresh.length) {
   $('.nav-links a[href="#songs"]').classList.add('has-new');
   $('.hero-copy .btn').insertAdjacentHTML('afterend', fresh.map(s => `<button class="news" ${openAttr(s)}><span class="news-dot" aria-hidden="true"></span>Новая песня · «${esc(s.title)}»</button>`).join(''));
+}
+// скоро новая песня: плашка с отсчётом на первом экране; пробило — нажатие обновляет страницу, и новинка открывается
+const soon = Object.entries(D.releases || {}).find(([k, r]) => r.soon && Date.parse(r.date) && !relState(k).out)?.[1];
+if (soon) {
+  $('.hero-copy .btn').insertAdjacentHTML('afterend', `<button class="news soon" data-open="${esc(soon.soon.open)}">
+    <svg class="soon-clock" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17"/><path d="M20 5v3M35 20h-3M20 35v-3M5 20h3M20 20V11"/><path class="soon-hand" d="M20 23V7"/></svg>
+    <span><b>${esc(soon.soon.title)}</b><i>${esc(soon.soon.text)}</i></span><span class="soon-left" role="timer" aria-live="off"></span></button>`);
+  const box = $('.soon'), left = $('.soon-left'), end = Date.parse(soon.date);
+  const tick = () => {
+    const s = Math.ceil((end - Date.now()) / 1000);
+    if (s <= 0) {
+      clearInterval(timer); left.textContent = 'Открыть';
+      box.classList.add('ready'); $('i', box).textContent = 'Часы пробили — дверь открыта';
+      box.removeAttribute('data-open'); box.onclick = () => location.reload();
+      return;
+    }
+    const d = Math.floor(s / 86400), p = n => String(n).padStart(2, '0');
+    left.innerHTML = `${d ? `<span>${d} дн</span> ` : ''}${p(Math.floor(s / 3600) % 24)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+  };
+  const timer = setInterval(tick, 1000); tick();
 }
 $('#finale-links').innerHTML = linkBtns(D.links);
 $('#songs-links').innerHTML = linkBtns(D.links, undefined, ['yandex', 'vk']);

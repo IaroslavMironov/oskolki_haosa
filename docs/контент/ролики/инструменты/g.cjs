@@ -2,7 +2,7 @@
 const puppeteer = require('/Users/vladislavzherebtsov/Cursor Проекты/Осколки Хаоса/node_modules/puppeteer-core');
 const OUT = __dirname + '/shot.png';
 (async () => {
-  const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+  const b = await puppeteer.connect({ browserURL: 'http://[::1]:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com')) || (await b.pages())[0];
   const [cmd, ...a] = process.argv.slice(2);
   if (cmd === 'eval') console.log(JSON.stringify(await page.evaluate(a[0]), null, 1));

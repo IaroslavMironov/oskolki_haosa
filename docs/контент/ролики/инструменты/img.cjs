@@ -7,7 +7,7 @@ const [refs, prompt, out, tag] = process.argv.slice(2);
 const AR = process.env.ASPECT || '9:16'; // соотношение сторон (ASPECT=3:4 — фото для Яндекс Музыки)
 const COUNT = process.env.COUNT || '2'; // картинок за запрос (Владислав 10.12: не больше 2)
 (async () => {
-  const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+  const b = await puppeteer.connect({ browserURL: 'http://[::1]:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com'));
   // Окно не выводим вперёд (Владислав 1.12: перекидывало с его окна): страница считает себя в фокусе,
   // узкое окно → не трогаем окно, а подменяем ширину страницы (иначе мобильная раскладка Grok)

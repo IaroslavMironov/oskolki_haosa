@@ -5,7 +5,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms + Math.random() * 600)
 const [img, dur, prompt, out] = process.argv.slice(2);
 const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
 (async () => {
-  const b = await puppeteer.connect({ browserURL: 'http://127.0.0.1:9333', defaultViewport: null });
+  const b = await puppeteer.connect({ browserURL: 'http://[::1]:9333', defaultViewport: null });
   const page = (await b.pages()).find((p) => p.url().includes('grok.com'));
   // Окно не выводим вперёд (Владислав 1.12: перекидывало с его окна): страница считает себя в фокусе,
   // узкое окно → не трогаем окно, а подменяем ширину страницы (иначе мобильная раскладка Grok)
@@ -21,6 +21,7 @@ const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
     }
     throw new Error('не выбрал ' + v);
   };
+  let before = [];
   if (img !== '-') {
   for (let i = 0; ; i++) { try { await page.goto('https://grok.com/imagine', { waitUntil: 'domcontentloaded' }); break; } catch (e) { if (i === 2) throw e; await sleep(3000); } }
   await sleep(5000);
@@ -37,22 +38,23 @@ const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
   log(settings);
   await page.screenshot({ path: __dirname + '/shot.png' });
   if (await page.evaluate(() => document.querySelector('[contenteditable=true]').innerText.length) < 20) throw new Error('запрос не вписался');
+  // 20.12: Grok открывает результат в редакторе-холсте, видео — миниатюрой в полоске (≈34 px): ищем новое видео, а не крупное
+  before = await page.evaluate(() => [...document.querySelectorAll('video')].map((x) => x.currentSrc || x.src));
   await lab('Отправить'); log('отправлено');
   }
   let src = null;
   for (let i = 0; i < 90 && !src; i++) {
     await sleep(5000); await paint();
-    src = await page.evaluate(() => { if (/Генерация\s*\d/.test(document.body.innerText)) return null; const v = [...document.querySelectorAll('video')].find((x) => /generated|assets\.grok/.test(x.currentSrc || x.src) && x.getBoundingClientRect().width > 200 && x.duration > 3); return v ? (v.currentSrc || v.src) : null; });
+    src = await page.evaluate((before) => { if (/Генерация\s*\d/.test(document.body.innerText)) return null; const v = [...document.querySelectorAll('video')].find((x) => /generated|assets\.grok/.test(x.currentSrc || x.src) && !before.includes(x.currentSrc || x.src) && x.duration > 3); return v ? (v.currentSrc || v.src) : null; }, before);
     if (i % 6 === 5) log('жду…', page.url().slice(0, 70));
   }
   if (!src) throw new Error('видео не дождался');
   log('готово', page.url());
   await sleep(3000);
-  const s = await page.createCDPSession();
-  const { cookies } = await s.send('Network.getCookies', { urls: [src] });
-  const r = await fetch(src, { headers: { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; '), 'user-agent': await b.userAgent(), referer: 'https://grok.com/' } });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  fs.writeFileSync(out, Buffer.from(await r.arrayBuffer()));
+  // 20.12: из node assets.grok.com не открывается (таймаут) — качаем из самой страницы, с её куками
+  const b64 = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const a = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768)); return btoa(s); }, src);
+  fs.writeFileSync(out, Buffer.from(b64, 'base64'));
   log('скачано', out, fs.statSync(out).size);
   b.disconnect();
 })().catch((e) => { console.error(e.message); process.exit(1); });

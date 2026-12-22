@@ -64,7 +64,7 @@ data.js ──► сайт (index.html + app.js) ──► nginx, статика
 ```
 index.html, app.js, style.css   сайт-кодекс
 data.js                         весь контент сайта (герои, песни, пророчества, ссылки «слушать», галерея art)
-map.js, embers.js               карта земель и искры
+map.js, embers.js               карта земель (изба из байки — отдельный слой, `hut` в data.js) и искры
 opt/                            сжатые картинки сайта (webp) и манифесты — собирает tools/optimize.py
 media/                          превью песен и ролики сайта
 tests/                          тест, который кликает по сайту (Chrome)

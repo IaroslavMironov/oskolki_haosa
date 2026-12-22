@@ -77,3 +77,37 @@ test('сайт: печать → герои, песни → карта Воро�
   assert.ok(hrefs.some((h) => /music\.yandex/.test(h)), 'есть ссылка на Яндекс Музыку');
   assert.deepEqual(errors, [], 'без ошибок в браузере');
 });
+
+// Выход песни: до даты — плашка с отсчётом и закрытая карточка, песни нигде нет; после — всё открылось само, «Новое» только у неё
+test('сайт: релиз «Тик так» открывается сам в назначенную минуту', { skip: !CHROME && 'нет Chrome' }, async () => {
+  const at = async (iso) => {
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.evaluateOnNewDocument((t) => { const d = t - Date.now(), now = Date.now.bind(Date); Date.now = () => now() + d; }, Date.parse(iso));
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.querySelector('#finale-links')?.children.length); // скрипт дошёл до конца
+    const r = await page.evaluate(() => ({
+      soon: document.querySelector('.soon')?.textContent.replace(/\s+/g, ' ') || '',
+      fresh: [...document.querySelectorAll('.card.is-new, .song.is-new')].map((e) => e.dataset.open),
+      songs: [...document.querySelectorAll('.song-title')].map((e) => e.textContent),
+      pins: [...document.querySelectorAll('.map-pin')].map((e) => e.getAttribute('aria-label')),
+      hut: !!document.querySelector('.map-hut .hut-hand'),
+      art: [...document.querySelectorAll('.art')].filter((e) => /chasov|tiktak/.test(e.dataset.full)).length,
+    }));
+    // нажали на туман: до выхода — только строка, без карточки; после — панель избы
+    assert.equal(await page.$eval('.map-pin.tale', (e) => getComputedStyle(e).pointerEvents), 'auto');
+    await page.$eval('.map-pin.tale', (e) => e.click());
+    r.told = await page.evaluate(() => ({ text: document.querySelector('.told .pin-sealed')?.textContent || '', panel: document.querySelector('#map-panel.on h3')?.textContent || '' }));
+    assert.deepEqual(errors, []); await page.close();
+    return r;
+  };
+  const [before, after_] = await Promise.all([at('2026-12-24T23:59:00+03:00'), at('2026-12-25T00:00:01+03:00')]);
+  assert.match(before.soon, /25 декабря.*Тик так.*00:0[01]:\d\d/);
+  assert.ok(!before.songs.includes('Тик так') && !before.hut && !before.art && !before.fresh.length, 'до выхода — ничего лишнего');
+  assert.ok(before.pins.includes('Огонёк за туманом'));
+  assert.deepEqual(before.told, { text: 'Туман рассеется 25 декабря', panel: 'Замок Элронда' }, 'строка есть, панель не сменилась (на узком экране там замок)');
+  assert.deepEqual(after_.told, { text: '', panel: 'Изба Часовщицы' });
+  assert.equal(after_.soon, '', 'отсчёт исчез');
+  assert.deepEqual(after_.fresh.sort(), ['characters|Часовщица', 'songs|Тик так'], '«Новое» — только у нового');
+  assert.ok(after_.pins.includes('Изба Часовщицы') && after_.hut && after_.art === 3);
+});
